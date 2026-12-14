@@ -157,6 +157,15 @@
             document.documentElement.lang = window.currentLang;
         })();
 
+        function placementKey() {
+            const user = document.querySelector('meta[name="koffan-user"]')?.content || 'local';
+            return 'newItemPlacement:' + user;
+        }
+
+        function getNewItemPlacement() {
+            return localStorage.getItem(placementKey()) === 'top' ? 'top' : 'bottom';
+        }
+
         // Translation helper function
         function t(key, params) {
             const lang = window.currentLang;
@@ -331,9 +340,12 @@
             overscroll-behavior-y: none;
         }
 
-        /* Prevent zoom on touch devices */
+        /* Prevent zoom on touch devices. "manipulation" only stops double-tap
+           zoom and still allows pinch zoom, which Chrome on Android performs
+           even with user-scalable=no when the user forces zoom (#132). Panning
+           only stops both; the UI size setting replaces zooming. */
         * {
-            touch-action: manipulation;
+            touch-action: pan-x pan-y;
         }
 
         /* Prevent iOS zoom on input focus (requires 16px minimum), while still
@@ -392,7 +404,6 @@
         .pull-to-refresh-spinner svg {
             width: 20px;
             height: 20px;
-            color: #f472b6;
             transition: transform 0.1s ease-out;
         }
         .pull-to-refresh-spinner.refreshing svg {
@@ -553,7 +564,7 @@
 
     <!-- Pull to refresh indicator -->
     <div id="pull-to-refresh" class="pull-to-refresh-spinner">
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
         </svg>
     </div>

@@ -271,7 +271,7 @@ func qnapAuthMiddleware(c *fiber.Ctx) error {
 			return sendError(c, 503, "error.database_unavailable")
 		}
 		id := generateSessionID()
-		expires := time.Now().Add(SessionDuration)
+		expires := time.Now().Add(getSessionDuration())
 		if err := db.CreateQNAPSession(id, expires.Unix(), user.ID, workspaceID, qnapSIDHash(sid)); err != nil {
 			return sendError(c, 503, "error.session_failed")
 		}

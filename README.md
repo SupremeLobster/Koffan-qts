@@ -58,7 +58,9 @@ I built the first version in **Next.js**, but it turned out to be very resource-
 - **PWA** - Install on your phone like a native app
 - **Offline mode** - Create, edit and delete lists, sections and products without internet, with automatic synchronization when the connection returns
 - **Auto-completion** - Fuzzy search suggestions from your history, remembers sections
+- **Import and export** - JSON and CSV backups, plus lists in Markdown: import from a file or pasted text, export to a `.md` file ([format](#importing-markdown))
 - Organize products into sections (e.g., Dairy, Vegetables, Cleaning)
+- **New item position** - Choose in settings whether new products appear at the top or the bottom of a section
 - Mark products as purchased
 - Mark products as "uncertain" (can't find it in the store)
 - Real-time synchronization (WebSocket)
@@ -83,11 +85,40 @@ Open Koffan online and sign in once so the app and shopping data can be saved on
 
 You can create a new list with new sections and products entirely offline. Changes are saved on the device before the view updates and remain available after a page reload or reopening the app. When the connection returns, Koffan automatically sends pending changes and refreshes the list. Retrying a request after a lost response does not duplicate the same operation.
 
-Other shoppers see your offline changes after they reach the server. Changes to different products are combined. For overlapping edits, the last value accepted by the server for each updated field wins. Saving product details sends its name, note and quantity together.
+Other shoppers see your offline changes after they reach the server. Changes to different products are combined. Reordering or moving a product is saved relative to its neighbours, so products another shopper added in the meantime keep their place. For overlapping edits, the last value accepted by the server for each updated field wins. Saving product details sends its name, note and quantity together.
 
 If a change cannot be applied, for example because another shopper deleted the edited product, it stays pending and the app offers retry and discard controls. Discarding a failed change can also remove local changes that depend on it.
 
 Initial setup and login, imports, history management and switching workspaces require a connection. Clearing site data removes unsynchronized changes, and browser or operating-system storage cleanup can also remove offline data. With [accounts](#accounts-and-workspaces-optional), the offline copy belongs to one account and workspace: switching to another workspace, or signing in with another account in the same browser, removes it, including changes that have not been synchronized yet. Let pending changes synchronize (or retry or discard failed ones) before you switch.
+
+## Importing Markdown
+
+Lists written in Markdown (for example in Joplin or Obsidian) can be imported in *Settings → Import Data*: choose a `.md` file or use *Paste Markdown*. The preview and the handling of lists that already exist work like a JSON or CSV import.
+
+```markdown
+# Weekly groceries
+
+## Produce
+- Onions
+- Carrots (10)
+- Garlic (1 head)
+- Eggs (large) (12)
+
+## Dairy
+- [x] Milk
+```
+
+- `#` starts a list. Without one, the list is named after the file (or "Pasted list").
+- `##` (or deeper) starts a section. Items before the first section go to the default section.
+- Items are lines starting with `-`, `*`, `+` or `1.`. `[x]` or ~~strikethrough~~ marks an item as bought.
+- A whole number from 1 to 999 in brackets at the end is the quantity; any other text in brackets becomes the note. A note can also come right before the quantity: `Eggs (large) (12)`.
+- A backslash keeps a character as text, for example `Cola \(Zero\)` for a name with brackets, or `Yogurt (\7)` for a note that is only a number.
+- In a note, `<br>` starts a new line: `Rice (brown<br>1 kg)`.
+- Other text, code blocks and empty sections are ignored. Sections and lists with the same name are merged.
+
+### Exporting to Markdown
+
+*Settings → Export Data → Download as Markdown* saves all lists of the workspace in this format (`/export/list/<id>?format=markdown` exports one list), so the file can be read anywhere and imported back. Unbought items are written as `- [ ]`, and characters that would be read as Markdown are escaped with a backslash. List icons, the "uncertain" mark, templates and item history are not included, and empty sections are not restored on import: use the JSON export for a full backup.
 
 ## Tech Stack
 
@@ -185,6 +216,7 @@ docker compose -f docker-compose.local.yaml up -d
 |----------|---------|-------------|
 | `APP_ENV` | `development` | Set to `production` for secure cookies |
 | `APP_PASSWORD` | `shopping123` | Shared login password; with `MULTI_USER`, the password of the first administrator |
+| `SESSION_DURATION` | `168h` (7 days) | How long login sessions remain valid; use duration syntax such as `30m`, `12h`, `1d` or `7d` |
 | `DISABLE_AUTH` | `false` | Set to `true` to disable authentication (for reverse proxy setups) |
 | `PORT` | `8080` (Docker) / `3000` (local) | Server port |
 | `HTTP_READ_BUFFER_SIZE` | `16384` | Max size in bytes for request headers (raise if you see HTTP 431 behind an SSO proxy) |
@@ -200,6 +232,8 @@ docker compose -f docker-compose.local.yaml up -d
 | `WEBHOOK_URL` | *(disabled)* | HTTP or HTTPS endpoint for outbound item events |
 | `WEBHOOK_SECRET` | *(none)* | Secret used to sign webhook payloads with HMAC-SHA256 |
 | `WEBHOOK_EVENTS` | *(all item events)* | Comma-separated filter: `item.created`, `item.updated`, `item.completed`, `item.deleted` |
+
+`SESSION_DURATION` accepts Go duration units such as `m` (minutes) and `h` (hours), plus a whole-number `d` suffix for full 24-hour days (for example, `1d` or `7d`). Day values are specified on their own; the other units can be combined (for example, `1h30m`). Zero, negative or too large values are ignored with a warning in the log, and the default of 7 days is used.
 
 ### Accounts and Workspaces (optional)
 
@@ -295,6 +329,7 @@ Data is stored in `/data/shopping.db`. The volume ensures your data persists acr
 ## Documentation
 
 - [Offline behavior](#shopping-offline) - Capabilities, synchronization and limitations
+- [Importing Markdown](#importing-markdown) - Format of Markdown lists for import and export
 - [Accounts and workspaces](#accounts-and-workspaces-optional) - Personal logins and separate lists for several households
 - [Translation guide](i18n/README.md) - Supported languages and updating translations
 
@@ -303,6 +338,10 @@ For more information, check the **[Wiki](https://github.com/PanSalut/Koffan/wiki
 - [REST API](https://github.com/PanSalut/Koffan/wiki/REST-API) - Programmatic access, migrations, integrations
 - [Webhooks](https://github.com/PanSalut/Koffan/wiki/Webhooks) - Outbound item events for automation and notifications
 - [Multiple Instances](https://github.com/PanSalut/Koffan/wiki/Multiple-Instances) - Running separate instances for different households (or use [accounts and workspaces](#accounts-and-workspaces-optional) on one instance)
+
+## Contributors
+
+Thank you to everyone who has improved Koffan with code, translations and bug reports. See the full list of [contributors](https://github.com/PanSalut/Koffan/graphs/contributors).
 
 ## Feature Requests
 
@@ -328,6 +367,7 @@ I'm incredibly grateful to these amazing people for supporting Koffan:
 - [@van-nutno](https://github.com/van-nutno)
 - [@kazoob](https://github.com/kazoob)
 - [@monkyOfTheSCC](https://github.com/monkyOfTheSCC)
+- [@njmike73](https://github.com/njmike73)
 
 ## License
 

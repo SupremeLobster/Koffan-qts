@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -65,6 +66,25 @@ func qnapSignIn(t *testing.T, app *fiber.App, sid string) qnapAccount {
 		t.Fatalf("signed-in page: %d %s", page.status, page.body)
 	}
 	return qnapAccount{&data.User, data.Workspace, cookie, sid}
+}
+
+func TestQNAPSessionDuration(t *testing.T) {
+	t.Setenv("SESSION_DURATION", "2h")
+	auth := qnapTestAuth(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<QDocRoot><authPassed>1</authPassed><username>alice</username><isAdmin>0</isAdmin></QDocRoot>")
+	})
+	qnapUseTestAuth(t, auth)
+	initTestDatabase(t)
+	app := qnapAccountApp(t)
+	earliest := time.Now().Add(2 * time.Hour).Unix()
+	account := qnapSignIn(t, app, "alice")
+	session, err := db.GetQNAPSession(account.cookie, qnapSIDHash(account.sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.ExpiresAt < earliest || session.ExpiresAt > time.Now().Add(2*time.Hour).Unix() {
+		t.Fatalf("QTS session did not use configured two-hour lifetime: %d", session.ExpiresAt)
+	}
 }
 
 func TestQNAPAccountsAreIsolatedAndCanShareExplicitly(t *testing.T) {

@@ -205,6 +205,9 @@ func main() {
 		Views:          engine,
 		ViewsLayout:    "layout",
 		ReadBufferSize: readBufferSize,
+		// Fiber accepts 4 MB by default; imports allow files up to
+		// MaxImportFileSize, plus room for the multipart envelope.
+		BodyLimit: handlers.MaxImportFileSize + 1024*1024,
 	})
 
 	// Middleware
