@@ -52,7 +52,9 @@
     "sort_alphabetical": "De la A a la Z",
     "sort_alphabetical_desc": "De la Z a la A",
     "search_found": "Resultats:",
-    "search_no_results": "No hi ha resultats per a \"{{query}}\""
+    "search_no_results": "No hi ha resultats per a \"{{query}}\"",
+    "default_section_hint": "S’afegirà a la secció «{{section}}».",
+    "or_add_sections": "Prefereixes crear les teves seccions? Afegeix una secció"
   },
   "sections": {
     "title": "Seccions",
@@ -105,7 +107,9 @@
     "auto_create_section": "Crea la secció automàticament",
     "auto_create_section_desc": "Si la secció no existeix, crea'n una amb el mateix nom",
     "update_available": "Hi ha una versió nova disponible",
-    "delete_completed_count": "Productes comprats eliminats: {{count}}"
+    "delete_completed_count": "Productes comprats eliminats: {{count}}",
+    "checkbox_only": "Marca els productes només amb el cercle",
+    "checkbox_only_desc": "Tocar el nom del producte ja no el marca com a comprat"
   },
   "login": {
     "title": "Inicia la sessió - Koffan",
@@ -124,7 +128,9 @@
     "delete_sections": "Vols eliminar les {{count}} seccions seleccionades?",
     "delete_section": "Vols eliminar la secció '{{name}}'?",
     "delete_completed_items": "Vols eliminar tots els productes comprats?",
-    "delete_template": "Vols eliminar la plantilla \"{{name}}\"?"
+    "delete_template": "Vols eliminar la plantilla \"{{name}}\"?",
+    "check_all": "Vols marcar com a comprats tots els productes de «{{name}}» ({{count}})?",
+    "uncheck_all": "Vols tornar a posar a la llista tots els productes de «{{name}}» ({{count}})?"
   },
   "stats": {
     "progress": "Progrés"
@@ -408,5 +414,17 @@
     "admin_role": "Els privilegis d'administrador es verifiquen a través de QTS i es mantenen sincronitzats quan utilitzes Koffan.",
     "accounts_first": "Els comptes de QTS apareixen després del primer inici de sessió a Koffan. Gestiona els comptes i les contrasenyes a QTS.",
     "account_conflict": "Ja hi ha un compte local de Koffan amb aquest nom d'usuari de QTS. Resol el conflicte entre comptes abans d'iniciar la sessió."
+  },
+  "undo": {
+    "action": "Desfés",
+    "checked": "Comprat: {{name}}",
+    "unchecked": "De nou a la llista: {{name}}",
+    "checked_all": "Tots marcats ({{count}})",
+    "unchecked_all": "Tots desmarcats ({{count}})"
+  },
+  "print": {
+    "button": "Imprimeix la llista",
+    "to_buy": "Per comprar: {{count}}",
+    "nothing": "No queda res per comprar."
   }
 }
