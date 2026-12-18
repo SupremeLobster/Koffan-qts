@@ -43,6 +43,17 @@ func TestOIDCFlow(t *testing.T) {
 			out.Encode(map[string]string{"issuer": server.URL, "authorization_endpoint": server.URL + "/authorize", "token_endpoint": server.URL + "/token", "jwks_uri": server.URL + "/keys", "userinfo_endpoint": server.URL + "/userinfo"})
 		case "/userinfo":
 			sub := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				t.Error("missing access token")
+			}
+			if sub == "denied" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if sub == "other" {
+				out.Encode(fiber.Map{"sub": sub, "preferred_username": "nas-one"})
+				return
+			}
 			if sub == "no-profile" {
 				out.Encode(fiber.Map{"sub": sub})
 				return
@@ -59,7 +70,7 @@ func TestOIDCFlow(t *testing.T) {
 			if base64.RawURLEncoding.EncodeToString(hash[:]) != q.Get("code_challenge") {
 				t.Error("wrong verifier")
 			}
-			claims, _ := json.Marshal(fiber.Map{"iss": server.URL, "aud": "client", "sub": q.Get("sub"), "nonce": q.Get("nonce"), "preferred_username": q.Get("username"), "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
+			claims, _ := json.Marshal(fiber.Map{"iss": server.URL, "aud": "client", "sub": q.Get("sub"), "nonce": q.Get("nonce"), "preferred_username": q.Get("username"), "name": "Stale Name", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
 			signed, _ := signer.Sign(claims)
 			token, _ := signed.CompactSerialize()
 			out.Encode(fiber.Map{"access_token": q.Get("sub"), "token_type": "Bearer", "id_token": token})
@@ -114,7 +125,7 @@ func TestOIDCFlow(t *testing.T) {
 	if login("one", "alice", "state") != "" || login("one", "alice", "nonce") != "" || db.CountUsers() != 0 {
 		t.Fatal("invalid OIDC flow accepted")
 	}
-	if login("mismatch", "", "") != "" || db.CountUsers() != 0 {
+	if login("denied", "stale", "") != "" || login("mismatch", "stale", "") != "" || db.CountUsers() != 0 {
 		t.Fatal("mismatched UserInfo subject accepted")
 	}
 	fallback := db.OIDCFallbackUsername("legacy")
@@ -126,7 +137,7 @@ func TestOIDCFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSession = a.prefix + generateSessionID()
+	oldSession = a.prefix + "profile-" + generateSessionID()
 	if err := db.CreateUserSession(oldSession, time.Now().Add(time.Hour).Unix(), legacy.ID, workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +176,10 @@ func TestOIDCFlow(t *testing.T) {
 	}
 	if !MultiUser() || first.UserID == second.UserID || first.WorkspaceID == second.WorkspaceID || db.MemberRole(first.WorkspaceID, second.UserID) != "" {
 		t.Fatal("workspace isolation failed")
+	}
+	primary, err := db.GetUserByID(first.UserID)
+	if err != nil || primary.Username != "nas-one" || primary.DisplayName != "NAS User one" {
+		t.Fatal("UserInfo must override complete ID token profile", err)
 	}
 	admin := authDo(t, app, alice, "GET", "/", nil, nil)
 	member, _ := db.GetUserByID(second.UserID)
@@ -219,7 +234,7 @@ func TestOIDCLoginPage(t *testing.T) {
 func TestProfileNames(t *testing.T) {
 	info := oidcProfile{Preferred: "preferred", Username: "username", Email: "email@example.org", Name: "Full Name"}
 	for _, want := range []string{"preferred", "username", "email@example.org", db.OIDCFallbackUsername("sub")} {
-		got, display := profileNames("sub", oidcProfile{Preferred: "not valid"}, info)
+		got, display := profileNames("sub", info)
 		if got != want || display != "Full Name" {
 			t.Fatalf("got %s (%s), want %s", got, display, want)
 		}

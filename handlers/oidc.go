@@ -95,7 +95,11 @@ func (a *oidcLogin) discover() error {
 			return errors.New("OIDC requires HTTPS authorization, token and key endpoints")
 		}
 	}
-	if metadata.UserInfo != "" {
+	if metadata.UserInfo == "" {
+		// Some providers serve UserInfo without listing it in discovery.
+		cfg := oidc.ProviderConfig{UserInfoURL: strings.TrimRight(a.issuer, "/") + "/userinfo", IssuerURL: a.issuer, JWKSURL: metadata.Keys}
+		a.provider = cfg.NewProvider(ctx)
+	} else {
 		endpoint, e := url.Parse(metadata.UserInfo)
 		if e != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil {
 			return errors.New("OIDC requires HTTPS UserInfo")
@@ -117,7 +121,7 @@ func sessionMatchesMode(id string) bool {
 const flowCookie = "__Host-koffan-oidc"
 
 // Mark sessions that already tried UserInfo so missing claims cannot cause a loop.
-const profileSession = "profile-"
+const profileSession = "userinfo-"
 
 func oidcStart(c *fiber.Ctx) error { return beginOIDC(c, "") }
 
@@ -171,20 +175,22 @@ func oidcCallback(c *fiber.Ctx) error {
 		next = "/workspaces"
 	}
 	var claims struct {
-		oidcProfile
 		Authorized string `json:"azp"`
 	}
 	if id.Claims(&claims) != nil || (claims.Authorized != "" || len(id.Audience) > 1) && claims.Authorized != sso.config.ClientID {
 		return fail()
 	}
 	var info oidcProfile
-	if sso.provider != nil && (!usableUsername(claims.Preferred) || cleanDisplayName(claims.Name) == "") {
-		profile, err := sso.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
-		if err != nil || profile.Subject != id.Subject || profile.Claims(&info) != nil {
-			return fail()
-		}
+	profile, err := sso.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	if err != nil {
+		log.Print("[OIDC] UserInfo request failed. Check endpoint access and client permissions.")
+		return fail()
 	}
-	username, display := profileNames(id.Subject, claims.oidcProfile, info)
+	if profile.Subject != id.Subject || profile.Claims(&info) != nil {
+		log.Print("[OIDC] Rejected UserInfo response with mismatched subject or invalid claims.")
+		return fail()
+	}
+	username, display := profileNames(id.Subject, info)
 	user, err := db.EnsureOIDCUser(sso.issuer, id.Subject, username, display, sso.links[id.Subject], id.Subject == sso.admin)
 	if err != nil {
 		return c.Redirect("/login?error=link")
@@ -193,7 +199,7 @@ func oidcCallback(c *fiber.Ctx) error {
 		if username != user.Username {
 			log.Print("[OIDC] Generated username retained: requested username unavailable or account explicitly linked")
 		} else {
-			log.Printf("[OIDC] No usable username. UserInfo endpoint advertised: %t. Check the client profile scope and preferred_username claim.", sso.provider != nil)
+			log.Print("[OIDC] UserInfo returned no usable username. Check the client profile scope and preferred_username claim.")
 		}
 	}
 	preferred := int64(0)
@@ -233,18 +239,16 @@ type oidcProfile struct {
 
 func usableUsername(name string) bool { return ValidUsername(name) && len(name) <= MaxUsernameLength }
 
-func profileNames(subject string, token, info oidcProfile) (string, string) {
+func profileNames(subject string, info oidcProfile) (string, string) {
 	username := db.OIDCFallbackUsername(subject)
-	for _, candidate := range []string{token.Preferred, info.Preferred, token.Username, info.Username, token.Email, info.Email} {
+	for _, candidate := range []string{info.Preferred, info.Username, info.Email} {
 		if usableUsername(candidate) {
 			username = candidate
 			break
 		}
 	}
-	for _, candidate := range []string{token.Name, info.Name} {
-		if display := cleanDisplayName(candidate); display != "" && len(display) <= MaxDisplayNameLength {
-			return username, display
-		}
+	if display := cleanDisplayName(info.Name); display != "" && len(display) <= MaxDisplayNameLength {
+		return username, display
 	}
 	return username, username
 }
