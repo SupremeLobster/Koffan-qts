@@ -207,6 +207,9 @@ func Logout(c *fiber.Ctx) error {
 	}
 	sessionID := c.Cookies(SessionCookieName)
 	if sessionID != "" {
+		if OIDCEnabled() {
+			sso.sessions.Delete(sessionID)
+		}
 		db.DeleteSession(sessionID)
 		closeWebSockets(func(client *webSocketClient) bool { return client.sessionID == sessionID })
 	}
@@ -235,6 +238,9 @@ func clearSessionCookie(c *fiber.Ctx) {
 // redirectToLogin sends a browser to the login page and tells HTMX requests to
 // do the same (HTMX ignores plain redirects for partial swaps).
 func redirectToLogin(c *fiber.Ctx) error {
+	if OIDCEnabled() {
+		return oidcLoginRequired(c)
+	}
 	if c.Get("HX-Request") == "true" {
 		c.Set("HX-Redirect", "/login")
 		return c.SendStatus(401)
@@ -375,30 +381,33 @@ func attachUserScope(c *fiber.Ctx, session *db.Session, path string) error {
 			return sendError(c, 503, "error.database_unavailable")
 		}
 	}
+	if OIDCEnabled() {
+		subject, err := db.OIDCSubject(user.ID, sso.issuer)
+		if err != nil {
+			return reject()
+		}
+		switch sso.check(c.UserContext(), session.ID, subject) {
+		case 401:
+			sso.forget(session.ID)
+			clearSessionCookie(c)
+			return oidcLoginRequired(c)
+		case 200:
+		default:
+			return c.SendStatus(503)
+		}
+		c.Locals("oidc_subject", subject)
+		user.IsAdmin = subject == sso.admin
+		if claimed := c.Get("X-Koffan-User"); claimed != "" && claimed != strconv.FormatInt(user.ID, 10) {
+			c.Set(WorkspaceMismatchHeader, "1")
+			return sendError(c, 409, "error.workspace_changed")
+		}
+	}
 	workspaceID, err := db.ResolveSessionWorkspace(user.ID, session.WorkspaceID)
 	if err != nil {
 		return sendError(c, 503, "error.database_unavailable")
 	}
 	if workspaceID != session.WorkspaceID {
 		db.SetSessionWorkspace(session.ID, workspaceID)
-	}
-	if OIDCEnabled() {
-		subject, err := db.OIDCSubject(user.ID, sso.issuer)
-		if err != nil {
-			return reject()
-		}
-		// Old sessions predate UserInfo. Refresh only on an explicit workspace
-		// navigation, never on sync, offline shell fetches or background requests.
-		if path == "/workspaces" && c.Method() == fiber.MethodGet && c.Get("Sec-Fetch-Mode") == "navigate" &&
-			user.Username == db.OIDCFallbackUsername(subject) && sso.links[subject] == "" &&
-			!strings.HasPrefix(session.ID, sso.prefix+profileSession) {
-			return beginOIDC(c, session.ID)
-		}
-		user.IsAdmin = subject == sso.admin
-		if claimed := c.Get("X-Koffan-User"); claimed != "" && claimed != strconv.FormatInt(user.ID, 10) {
-			c.Set(WorkspaceMismatchHeader, "1")
-			return sendError(c, 409, "error.workspace_changed")
-		}
 	}
 	c.Locals(localUser, user)
 	c.Locals(localWorkspace, workspaceID)

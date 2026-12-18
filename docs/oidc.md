@@ -10,9 +10,7 @@ Koffan chooses the first usable username from `preferred_username`, `username`, 
 
 On the next sign-in, an existing generated handle is replaced if the new username is free. The matching default workspace name is updated too. Account IDs, memberships, explicitly mapped usernames and customized names are preserved.
 
-Older sessions with a generated handle start a profile refresh when you open Workspaces online. Use the same provider account. If the generated name remains, check the container logs for `[OIDC]` and confirm the client allows the profile scope. To retry, open `/auth/oidc/login`.
-
-Use the issuer exactly as advertised in discovery. The container needs HTTPS access to discovery, the token endpoint and signing keys, including at startup. The browser needs HTTPS access to the authorization endpoint. Keep the public host and protocol when reverse proxying, forward cookies and WebSocket upgrades, and exclude authorization callback query strings from proxy logs.
+Use the issuer exactly as advertised in discovery. The container needs HTTPS access to discovery, the token endpoint, UserInfo and signing keys, including at startup. The browser needs HTTPS access to the authorization endpoint. Keep the public host and protocol when reverse proxying, forward cookies and WebSocket upgrades, and exclude authorization callback query strings from proxy logs.
 
 ## Configure Container Station
 
@@ -30,6 +28,14 @@ SESSION_DURATION=7d
 ```
 
 Set `OIDC_ADMIN_SUB` to the exact case-sensitive subject (`sub`) of your administrator for this client. Without it nobody has server administrator privileges in OIDC mode. Workspace owners can still share their own lists. Administrators can manage all workspaces.
+
+## Session lifetime
+
+Koffan checks UserInfo for every protected browser request, including offline sync and WebSocket upgrades, and before sending private WebSocket updates. This adds a provider round trip. With qts-oidc these checks validate the NAS session and count as activity. Idle WebSocket pings skip the check. Other providers may keep accepting access tokens after browser logout.
+
+When the provider rejects the token or returns a different subject, Koffan ends that session and requires sign-in. If the provider is unavailable, Koffan blocks the operation with HTTP 503 and allows retry. Already downloaded data remains available offline. Synchronization requires a valid session.
+
+By default, sign in again when the access token expires (normally five minutes on qts-oidc). For longer sessions, enable **Allow refresh tokens with consent** for the Koffan client in qts-oidc and set `OIDC_REFRESH=true` on Koffan. This requests `offline_access` and consent. Koffan renews tokens on demand when the provider issues a refresh token. `SESSION_DURATION` caps the local session even with renewal. Tokens live only in server memory, so upgrading or restarting Koffan requires signing in again.
 
 ## Keep existing lists
 
@@ -52,4 +58,4 @@ docker save -o koffan-oidc.tar koffan:oidc
 
 Copy the archive to the NAS and run `docker load -i koffan-oidc.tar` in its directory. Recreate the service with that image, your existing volume and port settings, and the variables above. Run one instance against the database.
 
-Sign in from two browser profiles, verify separate lists, then share a workspace and check live updates. Test logout and reopening the app. Logout ends the Koffan session and clears the browser's offline shopping copy. The provider session remains active and can allow another sign-in without a password. Provider revocation does not immediately invalidate an existing Koffan session. Set a shorter SESSION_DURATION if needed. To return to QTS, disable OIDC_AUTH and restore your QNAP_AUTH settings.
+Sign in from two browser profiles, verify separate lists, then share a workspace and check live updates. Test logout and reopening the app. Logout ends the Koffan session and clears the browser's offline shopping copy. The provider session remains active and can allow another sign-in without a password. To return to QTS, disable OIDC_AUTH and restore your QNAP_AUTH settings.

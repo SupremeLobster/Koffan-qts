@@ -69,6 +69,7 @@
                         request.headers.set('X-Koffan-User', user);
                     }
                     return nativeFetch.call(this, request).then(function (response) {
+                        if (response.status === 401 && response.headers.get('X-Koffan-Login') === 'required') location.replace('/login');
                         if (response.status === 409 && response.headers.get('X-Workspace-Mismatch')) location.reload();
                         return response;
                     });

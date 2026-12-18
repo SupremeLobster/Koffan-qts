@@ -14,6 +14,7 @@ import (
 	"shopping-list/db"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ func TestOIDCFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var response atomic.Int32
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -42,6 +44,10 @@ func TestOIDCFlow(t *testing.T) {
 		case "/.well-known/openid-configuration":
 			out.Encode(map[string]string{"issuer": server.URL, "authorization_endpoint": server.URL + "/authorize", "token_endpoint": server.URL + "/token", "jwks_uri": server.URL + "/keys", "userinfo_endpoint": server.URL + "/userinfo"})
 		case "/userinfo":
+			if status := response.Load(); status != 0 {
+				w.WriteHeader(int(status))
+				return
+			}
 			sub := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 				t.Error("missing access token")
@@ -93,14 +99,9 @@ func TestOIDCFlow(t *testing.T) {
 	app.Use(AuthMiddleware)
 	app.Get("/", func(c *fiber.Ctx) error { return c.SendString(strconv.FormatBool(CurrentUser(c).IsAdmin)) })
 	app.Get("/workspaces", func(c *fiber.Ctx) error { return c.SendString(CurrentUser(c).Username) })
-	oldSession := ""
+	app.Post("/api/offline/sync", func(c *fiber.Ctx) error { return c.SendStatus(204) })
 	login := func(sub, name, bad string) string {
-		var start authResult
-		if oldSession != "" {
-			start = authDo(t, app, oldSession, "GET", "/workspaces", nil, map[string]string{"Sec-Fetch-Mode": "navigate"})
-		} else {
-			start = authDo(t, app, "", "GET", "/auth/oidc/login", nil, nil)
-		}
+		start := authDo(t, app, "", "GET", "/auth/oidc/login", nil, nil)
 		u, err := url.Parse(start.location)
 		if err != nil {
 			t.Fatal(err)
@@ -114,7 +115,7 @@ func TestOIDCFlow(t *testing.T) {
 		if bad != "" {
 			q.Set(bad, "wrong")
 		}
-		result := authDo(t, app, "", "GET", "/auth/oidc/callback?state="+q.Get("state")+"&code="+url.QueryEscape(q.Encode()), nil, map[string]string{"Cookie": strings.Split(start.header.Get("Set-Cookie"), ";")[0] + "; session=" + oldSession})
+		result := authDo(t, app, "", "GET", "/auth/oidc/callback?state="+q.Get("state")+"&code="+url.QueryEscape(q.Encode()), nil, map[string]string{"Cookie": strings.Split(start.header.Get("Set-Cookie"), ";")[0]})
 		for _, cookie := range (&http.Response{Header: result.header}).Cookies() {
 			if cookie.Name == SessionCookieName {
 				return cookie.Value
@@ -137,18 +138,15 @@ func TestOIDCFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSession = a.prefix + "profile-" + generateSessionID()
+	oldSession := a.prefix + "profile-" + generateSessionID()
 	if err := db.CreateUserSession(oldSession, time.Now().Add(time.Hour).Unix(), legacy.ID, workspace); err != nil {
 		t.Fatal(err)
 	}
-	if authDo(t, app, oldSession, "GET", "/", nil, nil).status != 200 {
-		t.Fatal("interrupted normal shopping")
-	}
-	if login("different", "", "") != "" {
-		t.Fatal("automatic refresh switched accounts")
+	if authDo(t, app, oldSession, "GET", "/", nil, nil).location != "/login" {
+		t.Fatal("unverified old session accepted")
 	}
 	upgraded, err := db.GetSession(login("legacy", "", ""))
-	oldSession = ""
+
 	if err != nil || upgraded.UserID != legacy.ID || upgraded.WorkspaceID != workspace {
 		t.Fatal("lost existing account", err)
 	}
@@ -196,8 +194,42 @@ func TestOIDCFlow(t *testing.T) {
 	if authDo(t, app, sessionFor(t, member, second.WorkspaceID), "GET", "/", nil, nil).status == 200 {
 		t.Fatal("password session accepted")
 	}
-	authDo(t, app, alice, "POST", "/logout", nil, nil)
-	if _, err := db.GetSession(alice); err == nil {
+	response.Store(503)
+	if authDo(t, app, bob, "POST", "/api/offline/sync", nil, nil).status != 503 {
+		t.Fatal("provider outage allowed sync")
+	}
+	response.Store(0)
+	if authDo(t, app, bob, "POST", "/api/offline/sync", nil, nil).status != 204 {
+		t.Fatal("session lost during outage")
+	}
+	writer := &recordingWebSocketWriter{messages: make(chan []byte, 2)}
+	socket := newWebSocketClient(writer)
+	defer socket.close()
+	socket.sessionID, socket.oidcSubject = missing, "no-profile"
+	socket.enqueue([]byte("allowed"))
+	select {
+	case <-writer.messages:
+	case <-time.After(2 * time.Second):
+		t.Fatal("valid OIDC broadcast blocked")
+	}
+	response.Store(401)
+	socket.enqueue([]byte("private"))
+	waitForWebSocketSignal(t, socket.stopped, "revoked socket remained open")
+	if len(writer.messages) != 0 {
+		t.Fatal("private broadcast sent after revocation")
+	}
+	if authDo(t, app, bob, "POST", "/api/offline/sync", nil, nil).status != 401 {
+		t.Fatal("revoked session allowed sync")
+	}
+	if authDo(t, app, alice, "GET", "/workspaces", nil, nil).location != "/login" {
+		t.Fatal("revoked session allowed read")
+	}
+	response.Store(0)
+	if _, err := db.GetSession(bob); err == nil {
+		t.Fatal("revoked session retained")
+	}
+	authDo(t, app, again.ID, "POST", "/logout", nil, nil)
+	if _, err := db.GetSession(again.ID); err == nil {
 		t.Fatal("logout failed")
 	}
 }
