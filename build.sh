@@ -1,7 +1,6 @@
 #!/bin/bash
 
-docker buildx build \
+docker build \
   --pull \
-  --platform linux/amd64 \
   --tag supremelobsterdocker/koffan:oidc \
   --push .
