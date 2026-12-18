@@ -40,7 +40,13 @@ func TestOIDCFlow(t *testing.T) {
 		out := json.NewEncoder(w)
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			out.Encode(map[string]string{"issuer": server.URL, "authorization_endpoint": server.URL + "/authorize", "token_endpoint": server.URL + "/token", "jwks_uri": server.URL + "/keys"})
+			out.Encode(map[string]string{"issuer": server.URL, "authorization_endpoint": server.URL + "/authorize", "token_endpoint": server.URL + "/token", "jwks_uri": server.URL + "/keys", "userinfo_endpoint": server.URL + "/userinfo"})
+		case "/userinfo":
+			sub := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if sub == "mismatch" {
+				sub = "one"
+			}
+			out.Encode(fiber.Map{"sub": sub, "preferred_username": "nas-" + sub, "name": "NAS User " + sub})
 		case "/keys":
 			out.Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey}}})
 		case "/token":
@@ -52,7 +58,7 @@ func TestOIDCFlow(t *testing.T) {
 			claims, _ := json.Marshal(fiber.Map{"iss": server.URL, "aud": "client", "sub": q.Get("sub"), "nonce": q.Get("nonce"), "preferred_username": q.Get("username"), "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
 			signed, _ := signer.Sign(claims)
 			token, _ := signed.CompactSerialize()
-			out.Encode(fiber.Map{"access_token": "example", "token_type": "Bearer", "id_token": token})
+			out.Encode(fiber.Map{"access_token": q.Get("sub"), "token_type": "Bearer", "id_token": token})
 		default:
 			http.NotFound(w, r)
 		}
@@ -97,6 +103,30 @@ func TestOIDCFlow(t *testing.T) {
 	if login("one", "alice", "state") != "" || login("one", "alice", "nonce") != "" || db.CountUsers() != 0 {
 		t.Fatal("invalid OIDC flow accepted")
 	}
+	if login("mismatch", "", "") != "" || db.CountUsers() != 0 {
+		t.Fatal("mismatched UserInfo subject accepted")
+	}
+	fallback := db.OIDCFallbackUsername("legacy")
+	legacy, err := db.EnsureOIDCUser(server.URL, "legacy", fallback, fallback, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := db.ResolveSessionWorkspace(legacy.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := db.GetSession(login("legacy", "", ""))
+	if err != nil || upgraded.UserID != legacy.ID || upgraded.WorkspaceID != workspace {
+		t.Fatal("lost existing account", err)
+	}
+	repaired, err := db.GetUserByID(legacy.ID)
+	if err != nil || repaired.Username != "nas-legacy" || repaired.DisplayName != "NAS User legacy" {
+		t.Fatal("missing userinfo profile", err)
+	}
+	ws, err := db.GetWorkspace(workspace)
+	if err != nil || ws.Name != "nas-legacy" {
+		t.Fatal("workspace still uses generated name")
+	}
 	alice := login("one", "alice", "")
 	bob := login("two", "bob", "")
 	first, e := db.GetSession(alice)
@@ -137,11 +167,11 @@ func TestOIDCExplicitQTSLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linked, err := db.EnsureOIDCUser("issuer", "123", "different", "alice", false)
+	linked, err := db.EnsureOIDCUser("issuer", "123", "different", "Different", "alice", false)
 	if err != nil || linked.ID != original.ID {
 		t.Fatal("explicit link failed", err)
 	}
-	if _, err = db.EnsureOIDCUser("other", "123", "different", "alice", false); err == nil {
+	if _, err = db.EnsureOIDCUser("other", "123", "different", "Different", "alice", false); err == nil {
 		t.Fatal("identity reassigned")
 	}
 }
@@ -157,5 +187,23 @@ func TestOIDCLoginPage(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `action="/auth/oidc/login"`) || !strings.Contains(out.String(), "oidc.link_error") || strings.Contains(out.String(), `name="password"`) {
 		t.Fatal("incorrect login controls")
+	}
+}
+
+func TestProfileNames(t *testing.T) {
+	info := oidcProfile{Preferred: "preferred", Username: "username", Email: "email@example.org", Name: "Full Name"}
+	for _, want := range []string{"preferred", "username", "email@example.org", db.OIDCFallbackUsername("sub")} {
+		got, display := profileNames("sub", oidcProfile{Preferred: "not valid"}, info)
+		if got != want || display != "Full Name" {
+			t.Fatalf("got %s (%s), want %s", got, display, want)
+		}
+		switch want {
+		case "preferred":
+			info.Preferred = ""
+		case "username":
+			info.Username = ""
+		case "email@example.org":
+			info.Email = ""
+		}
 	}
 }

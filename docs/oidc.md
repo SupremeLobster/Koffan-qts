@@ -4,7 +4,11 @@ This branch supports one OIDC provider per deployment. The existing QTS and pass
 
 ## Set up the provider
 
-Register Koffan as a confidential web client. Enable the authorization code flow with PKCE (S256), scopes `openid profile`, and query response mode. Set the exact redirect URI to `https://shopping.mafucat.com/auth/oidc/callback` or replace the origin with your own. Restrict access to the intended users at the provider. Every authorized subject can create an account. Koffan reads the ID token and uses `preferred_username` when available. Otherwise it generates a stable username.
+Register Koffan as a confidential web client. Enable the authorization code flow with PKCE (S256), scopes `openid profile`, and query response mode. Set the exact redirect URI to `https://shopping.mafucat.com/auth/oidc/callback` or replace the origin with your own. Restrict access to the intended users at the provider. Every authorized subject can create an account. Koffan reads the verified ID token and requests UserInfo when the preferred username or name is missing. UserInfo must return the same subject. For qts-oidc, allow the `profile` scope on the Koffan client. It supplies the verified QTS username as both `preferred_username` and `name`.
+
+Koffan chooses the first usable username from `preferred_username`, `username`, email, then a stable generated handle. It uses `name` for the display name. Email can be visible to other users and is never used for account linking. Set `OIDC_REQUEST_EMAIL=true` only if you need Koffan to request the additional `email` scope and the provider allows it.
+
+On the next sign-in, an existing generated handle is replaced if the new username is free. The matching default workspace name is updated too. Account IDs, memberships, explicitly mapped usernames and customized names are preserved.
 
 Use the issuer exactly as advertised in discovery. The container needs HTTPS access to discovery, the token endpoint and signing keys, including at startup. The browser needs HTTPS access to the authorization endpoint. Keep the public host and protocol when reverse proxying, forward cookies and WebSocket upgrades, and exclude authorization callback query strings from proxy logs.
 

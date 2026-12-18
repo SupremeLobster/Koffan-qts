@@ -22,6 +22,7 @@ import (
 type oidcLogin struct {
 	config                oauth2.Config
 	verifier              *oidc.IDTokenVerifier
+	provider              *oidc.Provider
 	issuer, admin, prefix string
 	links                 map[string]string
 	client                *http.Client
@@ -46,6 +47,9 @@ func InitOIDC() error {
 		return errors.New("OIDC_BASE_URL must be Koffan's public HTTPS origin")
 	}
 	a.config = oauth2.Config{ClientID: os.Getenv("OIDC_CLIENT_ID"), ClientSecret: os.Getenv("OIDC_CLIENT_SECRET"), RedirectURL: origin.String() + "/auth/oidc/callback", Scopes: []string{oidc.ScopeOpenID, "profile"}}
+	if os.Getenv("OIDC_REQUEST_EMAIL") == "true" {
+		a.config.Scopes = append(a.config.Scopes, "email")
+	}
 	if a.config.ClientID == "" || a.config.ClientSecret == "" {
 		return errors.New("missing OIDC_CLIENT_ID or OIDC_CLIENT_SECRET")
 	}
@@ -78,7 +82,8 @@ func (a *oidcLogin) discover() error {
 	}
 	a.config.Endpoint = provider.Endpoint()
 	var metadata struct {
-		Keys string `json:"jwks_uri"`
+		Keys     string `json:"jwks_uri"`
+		UserInfo string `json:"userinfo_endpoint"`
 	}
 	if err = provider.Claims(&metadata); err != nil {
 		return err
@@ -88,6 +93,13 @@ func (a *oidcLogin) discover() error {
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 			return errors.New("OIDC requires HTTPS authorization, token and key endpoints")
 		}
+	}
+	if metadata.UserInfo != "" {
+		endpoint, e := url.Parse(metadata.UserInfo)
+		if e != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil {
+			return errors.New("OIDC requires HTTPS UserInfo")
+		}
+		a.provider = provider
 	}
 	a.verifier = provider.VerifierContext(ctx, &oidc.Config{ClientID: a.config.ClientID})
 	a.prefix = fmt.Sprintf("oidc-%x-", sha256.Sum256([]byte(a.issuer+"\x00"+a.config.ClientID+"\x00"+a.admin)))
@@ -132,17 +144,21 @@ func oidcCallback(c *fiber.Ctx) error {
 		return fail()
 	}
 	var claims struct {
-		Username   string `json:"preferred_username"`
+		oidcProfile
 		Authorized string `json:"azp"`
 	}
 	if id.Claims(&claims) != nil || (claims.Authorized != "" || len(id.Audience) > 1) && claims.Authorized != sso.config.ClientID {
 		return fail()
 	}
-	name := claims.Username
-	if !ValidUsername(name) || len(name) > MaxUsernameLength {
-		name = fmt.Sprintf("user-%.16x", sha256.Sum256([]byte(id.Subject)))
+	var info oidcProfile
+	if sso.provider != nil && (!usableUsername(claims.Preferred) || cleanDisplayName(claims.Name) == "") {
+		profile, err := sso.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+		if err != nil || profile.Subject != id.Subject || profile.Claims(&info) != nil {
+			return fail()
+		}
 	}
-	user, err := db.EnsureOIDCUser(sso.issuer, id.Subject, name, sso.links[id.Subject], id.Subject == sso.admin)
+	username, display := profileNames(id.Subject, claims.oidcProfile, info)
+	user, err := db.EnsureOIDCUser(sso.issuer, id.Subject, username, display, sso.links[id.Subject], id.Subject == sso.admin)
 	if err != nil {
 		return c.Redirect("/login?error=link")
 	}
@@ -173,4 +189,29 @@ func RegisterOIDC(app *fiber.App) {
 		app.Get("/auth/oidc/login", oidcStart)
 		app.Get("/auth/oidc/callback", oidcCallback)
 	}
+}
+
+type oidcProfile struct {
+	Preferred string `json:"preferred_username"`
+	Username  string `json:"username"`
+	Email     string `json:"email"`
+	Name      string `json:"name"`
+}
+
+func usableUsername(name string) bool { return ValidUsername(name) && len(name) <= MaxUsernameLength }
+
+func profileNames(subject string, token, info oidcProfile) (string, string) {
+	username := db.OIDCFallbackUsername(subject)
+	for _, candidate := range []string{token.Preferred, info.Preferred, token.Username, info.Username, token.Email, info.Email} {
+		if usableUsername(candidate) {
+			username = candidate
+			break
+		}
+	}
+	for _, candidate := range []string{token.Name, info.Name} {
+		if display := cleanDisplayName(candidate); display != "" && len(display) <= MaxDisplayNameLength {
+			return username, display
+		}
+	}
+	return username, username
 }
