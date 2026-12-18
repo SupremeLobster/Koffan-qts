@@ -387,6 +387,13 @@ func attachUserScope(c *fiber.Ctx, session *db.Session, path string) error {
 		if err != nil {
 			return reject()
 		}
+		// Old sessions predate UserInfo. Refresh only on an explicit workspace
+		// navigation, never on sync, offline shell fetches or background requests.
+		if path == "/workspaces" && c.Method() == fiber.MethodGet && c.Get("Sec-Fetch-Mode") == "navigate" &&
+			user.Username == db.OIDCFallbackUsername(subject) && sso.links[subject] == "" &&
+			!strings.HasPrefix(session.ID, sso.prefix+profileSession) {
+			return beginOIDC(c, session.ID)
+		}
 		user.IsAdmin = subject == sso.admin
 		if claimed := c.Get("X-Koffan-User"); claimed != "" && claimed != strconv.FormatInt(user.ID, 10) {
 			c.Set(WorkspaceMismatchHeader, "1")

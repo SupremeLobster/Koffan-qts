@@ -10,6 +10,8 @@ Koffan chooses the first usable username from `preferred_username`, `username`, 
 
 On the next sign-in, an existing generated handle is replaced if the new username is free. The matching default workspace name is updated too. Account IDs, memberships, explicitly mapped usernames and customized names are preserved.
 
+Older sessions with a generated handle start a profile refresh when you open Workspaces online. Use the same provider account. If the generated name remains, check the container logs for `[OIDC]` and confirm the client allows the profile scope. To retry, open `/auth/oidc/login`.
+
 Use the issuer exactly as advertised in discovery. The container needs HTTPS access to discovery, the token endpoint and signing keys, including at startup. The browser needs HTTPS access to the authorization endpoint. Keep the public host and protocol when reverse proxying, forward cookies and WebSocket upgrades, and exclude authorization callback query strings from proxy logs.
 
 ## Configure Container Station

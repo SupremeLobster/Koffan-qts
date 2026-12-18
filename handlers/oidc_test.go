@@ -43,6 +43,10 @@ func TestOIDCFlow(t *testing.T) {
 			out.Encode(map[string]string{"issuer": server.URL, "authorization_endpoint": server.URL + "/authorize", "token_endpoint": server.URL + "/token", "jwks_uri": server.URL + "/keys", "userinfo_endpoint": server.URL + "/userinfo"})
 		case "/userinfo":
 			sub := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if sub == "no-profile" {
+				out.Encode(fiber.Map{"sub": sub})
+				return
+			}
 			if sub == "mismatch" {
 				sub = "one"
 			}
@@ -77,8 +81,15 @@ func TestOIDCFlow(t *testing.T) {
 	app.Post("/logout", Logout)
 	app.Use(AuthMiddleware)
 	app.Get("/", func(c *fiber.Ctx) error { return c.SendString(strconv.FormatBool(CurrentUser(c).IsAdmin)) })
+	app.Get("/workspaces", func(c *fiber.Ctx) error { return c.SendString(CurrentUser(c).Username) })
+	oldSession := ""
 	login := func(sub, name, bad string) string {
-		start := authDo(t, app, "", "GET", "/auth/oidc/login", nil, nil)
+		var start authResult
+		if oldSession != "" {
+			start = authDo(t, app, oldSession, "GET", "/workspaces", nil, map[string]string{"Sec-Fetch-Mode": "navigate"})
+		} else {
+			start = authDo(t, app, "", "GET", "/auth/oidc/login", nil, nil)
+		}
 		u, err := url.Parse(start.location)
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +103,7 @@ func TestOIDCFlow(t *testing.T) {
 		if bad != "" {
 			q.Set(bad, "wrong")
 		}
-		result := authDo(t, app, "", "GET", "/auth/oidc/callback?state="+q.Get("state")+"&code="+url.QueryEscape(q.Encode()), nil, map[string]string{"Cookie": start.header.Get("Set-Cookie")})
+		result := authDo(t, app, "", "GET", "/auth/oidc/callback?state="+q.Get("state")+"&code="+url.QueryEscape(q.Encode()), nil, map[string]string{"Cookie": strings.Split(start.header.Get("Set-Cookie"), ";")[0] + "; session=" + oldSession})
 		for _, cookie := range (&http.Response{Header: result.header}).Cookies() {
 			if cookie.Name == SessionCookieName {
 				return cookie.Value
@@ -115,7 +126,18 @@ func TestOIDCFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	oldSession = a.prefix + generateSessionID()
+	if err := db.CreateUserSession(oldSession, time.Now().Add(time.Hour).Unix(), legacy.ID, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if authDo(t, app, oldSession, "GET", "/", nil, nil).status != 200 {
+		t.Fatal("interrupted normal shopping")
+	}
+	if login("different", "", "") != "" {
+		t.Fatal("automatic refresh switched accounts")
+	}
 	upgraded, err := db.GetSession(login("legacy", "", ""))
+	oldSession = ""
 	if err != nil || upgraded.UserID != legacy.ID || upgraded.WorkspaceID != workspace {
 		t.Fatal("lost existing account", err)
 	}
@@ -126,6 +148,10 @@ func TestOIDCFlow(t *testing.T) {
 	ws, err := db.GetWorkspace(workspace)
 	if err != nil || ws.Name != "nas-legacy" {
 		t.Fatal("workspace still uses generated name")
+	}
+	missing := login("no-profile", "", "")
+	if authDo(t, app, missing, "GET", "/workspaces", nil, map[string]string{"Sec-Fetch-Mode": "navigate"}).body != db.OIDCFallbackUsername("no-profile") {
+		t.Fatal("missing profile caused redirect loop")
 	}
 	alice := login("one", "alice", "")
 	bob := login("two", "bob", "")

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -115,11 +116,20 @@ func sessionMatchesMode(id string) bool {
 
 const flowCookie = "__Host-koffan-oidc"
 
-func oidcStart(c *fiber.Ctx) error {
+// Mark sessions that already tried UserInfo so missing claims cannot cause a loop.
+const profileSession = "profile-"
+
+func oidcStart(c *fiber.Ctx) error { return beginOIDC(c, "") }
+
+func beginOIDC(c *fiber.Ctx, refreshSession string) error {
 	c.Set("Cache-Control", "no-store")
 	verifier := oauth2.GenerateVerifier()
 	state, nonce := generateSessionID(), generateSessionID()
-	c.Cookie(&fiber.Cookie{Name: flowCookie, Value: state + "." + nonce + "." + verifier, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: 300})
+	value := state + "." + nonce + "." + verifier
+	if refreshSession != "" {
+		value += fmt.Sprintf(".%x", sha256.Sum256([]byte(refreshSession)))
+	}
+	c.Cookie(&fiber.Cookie{Name: flowCookie, Value: value, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: 300})
 	return c.Redirect(sso.config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)))
 }
 
@@ -129,7 +139,12 @@ func oidcCallback(c *fiber.Ctx) error {
 	flow := strings.Split(c.Cookies(flowCookie), ".")
 	c.Cookie(&fiber.Cookie{Name: flowCookie, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: -1})
 	fail := func() error { return c.Redirect("/login?error=oidc") }
-	if len(flow) != 3 || flow[0] == "" || flow[0] != c.Query("state") || flow[1] == "" || flow[2] == "" || c.Query("code") == "" || c.Query("error") != "" {
+	old := c.Cookies(SessionCookieName)
+	refresh := len(flow) == 4
+	if refresh && (old == "" || flow[3] != fmt.Sprintf("%x", sha256.Sum256([]byte(old)))) {
+		return fail()
+	}
+	if (!refresh && len(flow) != 3) || flow[0] == "" || flow[0] != c.Query("state") || flow[1] == "" || flow[2] == "" || c.Query("code") == "" || c.Query("error") != "" {
 		return fail()
 	}
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(c.UserContext(), sso.client), 20*time.Second)
@@ -142,6 +157,18 @@ func oidcCallback(c *fiber.Ctx) error {
 	id, err := sso.verifier.Verify(ctx, raw)
 	if err != nil || id.Subject == "" || id.Nonce != flow[1] {
 		return fail()
+	}
+	next := "/"
+	if refresh {
+		prior, e := db.GetSession(old)
+		if e != nil || prior.ExpiresAt <= time.Now().Unix() {
+			return fail()
+		}
+		subject, e := db.OIDCSubject(prior.UserID, sso.issuer)
+		if e != nil || subject != id.Subject {
+			return fail()
+		}
+		next = "/workspaces"
 	}
 	var claims struct {
 		oidcProfile
@@ -162,8 +189,14 @@ func oidcCallback(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Redirect("/login?error=link")
 	}
+	if user.Username == db.OIDCFallbackUsername(id.Subject) {
+		if username != user.Username {
+			log.Print("[OIDC] Generated username retained: requested username unavailable or account explicitly linked")
+		} else {
+			log.Printf("[OIDC] No usable username. UserInfo endpoint advertised: %t. Check the client profile scope and preferred_username claim.", sso.provider != nil)
+		}
+	}
 	preferred := int64(0)
-	old := c.Cookies(SessionCookieName)
 	if prior, e := db.GetSession(old); e == nil && prior.UserID == user.ID {
 		preferred = prior.WorkspaceID
 	}
@@ -171,7 +204,7 @@ func oidcCallback(c *fiber.Ctx) error {
 	if err != nil {
 		return fail()
 	}
-	sid := sso.prefix + generateSessionID()
+	sid := sso.prefix + profileSession + generateSessionID()
 	expires := time.Now().Add(getSessionDuration())
 	if db.CreateUserSession(sid, expires.Unix(), user.ID, workspace) != nil {
 		return fail()
@@ -181,7 +214,7 @@ func oidcCallback(c *fiber.Ctx) error {
 		closeWebSockets(func(client *webSocketClient) bool { return client.sessionID == old })
 	}
 	c.Cookie(&fiber.Cookie{Name: SessionCookieName, Value: sid, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", Expires: expires})
-	return switchingPage(c, "/", strconv.FormatInt(user.ID, 10)+":"+strconv.FormatInt(workspace, 10))
+	return switchingPage(c, next, strconv.FormatInt(user.ID, 10)+":"+strconv.FormatInt(workspace, 10))
 }
 
 func RegisterOIDC(app *fiber.App) {
