@@ -134,7 +134,7 @@ func oidcStart(c *fiber.Ctx) error {
 	value := state + "." + nonce + "." + verifier
 	c.Cookie(&fiber.Cookie{Name: flowCookie, Value: value, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: 300})
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
-	if sso.refresh {
+	if sso.refresh && os.Getenv("OIDC_PROMPT_CONSENT") != "false" {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "consent"))
 	}
 	return c.Redirect(sso.config.AuthCodeURL(state, options...))
