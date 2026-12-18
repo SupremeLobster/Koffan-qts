@@ -116,11 +116,12 @@ func LoginPage(c *fiber.Ctx) error {
 	sessionID := c.Cookies(SessionCookieName)
 	if sessionID != "" {
 		session, err := db.GetSession(sessionID)
-		if err == nil && session.ExpiresAt > time.Now().Unix() {
+		if err == nil && sessionMatchesMode(sessionID) && session.ExpiresAt > time.Now().Unix() {
 			return c.Redirect("/")
 		}
 	}
 	return c.Render("login", withPageI18n(c, fiber.Map{
+		"OIDC":      OIDCEnabled(),
 		"Error":     c.Query("error"),
 		"MultiUser": MultiUser(),
 	}), "")
@@ -128,7 +129,7 @@ func LoginPage(c *fiber.Ctx) error {
 
 // Login handles login form submission
 func Login(c *fiber.Ctx) error {
-	if qnapAuth != nil {
+	if externalAuth() {
 		return c.Redirect("/login")
 	}
 	if MultiUser() && crossOriginRequest(c) {
@@ -201,6 +202,9 @@ func Logout(c *fiber.Ctx) error {
 	if qnapAuth != nil {
 		return qnapLogout(c)
 	}
+	if OIDCEnabled() && crossOriginRequest(c) {
+		return c.SendStatus(403)
+	}
 	sessionID := c.Cookies(SessionCookieName)
 	if sessionID != "" {
 		db.DeleteSession(sessionID)
@@ -209,7 +213,9 @@ func Logout(c *fiber.Ctx) error {
 
 	// Clear cookie
 	clearSessionCookie(c)
-
+	if OIDCEnabled() {
+		return switchingPage(c, "/login")
+	}
 	return c.Redirect("/login")
 }
 
@@ -252,6 +258,9 @@ func AuthMiddleware(c *fiber.Ctx) error {
 	}
 
 	sessionID := c.Cookies(SessionCookieName)
+	if !sessionMatchesMode(sessionID) {
+		return redirectToLogin(c)
+	}
 	if sessionID == "" {
 		log.Printf("[AUTH] No session cookie for %s %s (HX-Request: %s)", c.Method(), path, c.Get("HX-Request"))
 		return redirectToLogin(c)
@@ -359,7 +368,7 @@ func attachUserScope(c *fiber.Ctx, session *db.Session, path string) error {
 	}
 	// QTS-only sessions cannot become password sessions when the provider is
 	// switched off. These users never have a local login credential.
-	if !QNAPAuthEnabled() {
+	if !externalAuth() {
 		if id, err := db.QNAPUserID(user.Username); err == nil && id == user.ID {
 			return reject()
 		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -372,6 +381,17 @@ func attachUserScope(c *fiber.Ctx, session *db.Session, path string) error {
 	}
 	if workspaceID != session.WorkspaceID {
 		db.SetSessionWorkspace(session.ID, workspaceID)
+	}
+	if OIDCEnabled() {
+		subject, err := db.OIDCSubject(user.ID, sso.issuer)
+		if err != nil {
+			return reject()
+		}
+		user.IsAdmin = subject == sso.admin
+		if claimed := c.Get("X-Koffan-User"); claimed != "" && claimed != strconv.FormatInt(user.ID, 10) {
+			c.Set(WorkspaceMismatchHeader, "1")
+			return sendError(c, 409, "error.workspace_changed")
+		}
 	}
 	c.Locals(localUser, user)
 	c.Locals(localWorkspace, workspaceID)

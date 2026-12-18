@@ -376,6 +376,13 @@
     "admin_about_privacy": "No ven las listas de otras personas a menos que se unan al espacio. Al unirse, aparecen en su lista de miembros.",
     "admin_about_first": "La primera cuenta, creada a partir de ADMIN_USER, es administradora."
   },
+  "oidc": {
+    "failed": "No se ha podido iniciar sesión. Inténtalo de nuevo.",
+    "link_error": "No se ha podido vincular la cuenta. Pide al administrador que revise la vinculación.",
+    "first": "Los usuarios aparecen tras iniciar sesión con OIDC por primera vez.",
+    "account_managed": "Tu proveedor de identidad gestiona tu cuenta y contraseña.",
+    "admin_role": "La configuración del servidor de Koffan determina los permisos de administración."
+  },
   "qts": {
     "login_title": "Inicia sesión con QTS",
     "open_qts": "Abre QTS en otra pestaña",

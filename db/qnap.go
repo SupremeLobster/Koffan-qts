@@ -99,7 +99,7 @@ func adoptLegacyQNAPUser(tx *sql.Tx, username string, isAdmin bool) (*User, erro
 		return nil, err
 	}
 	var linked bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM qnap_users WHERE user_id = ?)", user.ID).Scan(&linked); err != nil {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM qnap_users WHERE user_id = ? UNION ALL SELECT 1 FROM oidc_users WHERE user_id = ?)", user.ID, user.ID).Scan(&linked); err != nil {
 		return nil, err
 	}
 	if linked {

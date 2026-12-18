@@ -1,0 +1,176 @@
+package handlers
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"shopping-list/db"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/gofiber/fiber/v2"
+	"golang.org/x/oauth2"
+)
+
+type oidcLogin struct {
+	config                oauth2.Config
+	verifier              *oidc.IDTokenVerifier
+	issuer, admin, prefix string
+	links                 map[string]string
+	client                *http.Client
+}
+
+var sso *oidcLogin
+
+func OIDCEnabled() bool  { return sso != nil }
+func externalAuth() bool { return OIDCEnabled() || QNAPAuthEnabled() }
+
+func InitOIDC() error {
+	mode := os.Getenv("OIDC_AUTH")
+	if mode == "" || mode == "false" {
+		return nil
+	}
+	if mode != "true" || QNAPAuthEnabled() || isAuthDisabled() {
+		return errors.New("OIDC_AUTH must be true or false and cannot be enabled alongside QNAP_AUTH or DISABLE_AUTH")
+	}
+	a := &oidcLogin{issuer: os.Getenv("OIDC_ISSUER"), admin: os.Getenv("OIDC_ADMIN_SUB"), client: &http.Client{Timeout: 12 * time.Second}}
+	origin, err := qnapOrigin(os.Getenv("OIDC_BASE_URL"))
+	if err != nil || origin.Scheme != "https" {
+		return errors.New("OIDC_BASE_URL must be Koffan's public HTTPS origin")
+	}
+	a.config = oauth2.Config{ClientID: os.Getenv("OIDC_CLIENT_ID"), ClientSecret: os.Getenv("OIDC_CLIENT_SECRET"), RedirectURL: origin.String() + "/auth/oidc/callback", Scopes: []string{oidc.ScopeOpenID, "profile"}}
+	if a.config.ClientID == "" || a.config.ClientSecret == "" {
+		return errors.New("missing OIDC_CLIENT_ID or OIDC_CLIENT_SECRET")
+	}
+	if raw := os.Getenv("OIDC_ACCOUNT_LINKS"); raw != "" {
+		if json.Unmarshal([]byte(raw), &a.links) != nil {
+			return errors.New("OIDC_ACCOUNT_LINKS must map subjects to existing usernames in JSON")
+		}
+		for sub, name := range a.links {
+			if sub == "" || !ValidUsername(name) {
+				return errors.New("invalid OIDC account link")
+			}
+		}
+	}
+	if err := a.discover(); err != nil {
+		return err
+	}
+	sso = a
+	return nil
+}
+
+func (a *oidcLogin) discover() error {
+	issuer, err := url.Parse(a.issuer)
+	if err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
+		return errors.New("OIDC_ISSUER must be an HTTPS issuer URL")
+	}
+	ctx := oidc.ClientContext(context.Background(), a.client)
+	provider, err := oidc.NewProvider(ctx, a.issuer)
+	if err != nil {
+		return fmt.Errorf("OIDC discovery: %w", err)
+	}
+	a.config.Endpoint = provider.Endpoint()
+	var metadata struct {
+		Keys string `json:"jwks_uri"`
+	}
+	if err = provider.Claims(&metadata); err != nil {
+		return err
+	}
+	for _, endpoint := range []string{a.config.Endpoint.AuthURL, a.config.Endpoint.TokenURL, metadata.Keys} {
+		u, e := url.Parse(endpoint)
+		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return errors.New("OIDC requires HTTPS authorization, token and key endpoints")
+		}
+	}
+	a.verifier = provider.VerifierContext(ctx, &oidc.Config{ClientID: a.config.ClientID})
+	a.prefix = fmt.Sprintf("oidc-%x-", sha256.Sum256([]byte(a.issuer+"\x00"+a.config.ClientID+"\x00"+a.admin)))
+	return nil
+}
+
+func sessionMatchesMode(id string) bool {
+	if sso != nil {
+		return strings.HasPrefix(id, sso.prefix)
+	}
+	return !strings.HasPrefix(id, "oidc-")
+}
+
+const flowCookie = "__Host-koffan-oidc"
+
+func oidcStart(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	verifier := oauth2.GenerateVerifier()
+	state, nonce := generateSessionID(), generateSessionID()
+	c.Cookie(&fiber.Cookie{Name: flowCookie, Value: state + "." + nonce + "." + verifier, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: 300})
+	return c.Redirect(sso.config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)))
+}
+
+func oidcCallback(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	c.Set("Referrer-Policy", "no-referrer")
+	flow := strings.Split(c.Cookies(flowCookie), ".")
+	c.Cookie(&fiber.Cookie{Name: flowCookie, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: -1})
+	fail := func() error { return c.Redirect("/login?error=oidc") }
+	if len(flow) != 3 || flow[0] == "" || flow[0] != c.Query("state") || flow[1] == "" || flow[2] == "" || c.Query("code") == "" || c.Query("error") != "" {
+		return fail()
+	}
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(c.UserContext(), sso.client), 20*time.Second)
+	defer cancel()
+	token, err := sso.config.Exchange(ctx, c.Query("code"), oauth2.VerifierOption(flow[2]))
+	if err != nil {
+		return fail()
+	}
+	raw, _ := token.Extra("id_token").(string)
+	id, err := sso.verifier.Verify(ctx, raw)
+	if err != nil || id.Subject == "" || id.Nonce != flow[1] {
+		return fail()
+	}
+	var claims struct {
+		Username   string `json:"preferred_username"`
+		Authorized string `json:"azp"`
+	}
+	if id.Claims(&claims) != nil || (claims.Authorized != "" || len(id.Audience) > 1) && claims.Authorized != sso.config.ClientID {
+		return fail()
+	}
+	name := claims.Username
+	if !ValidUsername(name) || len(name) > MaxUsernameLength {
+		name = fmt.Sprintf("user-%.16x", sha256.Sum256([]byte(id.Subject)))
+	}
+	user, err := db.EnsureOIDCUser(sso.issuer, id.Subject, name, sso.links[id.Subject], id.Subject == sso.admin)
+	if err != nil {
+		return c.Redirect("/login?error=link")
+	}
+	preferred := int64(0)
+	old := c.Cookies(SessionCookieName)
+	if prior, e := db.GetSession(old); e == nil && prior.UserID == user.ID {
+		preferred = prior.WorkspaceID
+	}
+	workspace, err := db.ResolveSessionWorkspace(user.ID, preferred)
+	if err != nil {
+		return fail()
+	}
+	sid := sso.prefix + generateSessionID()
+	expires := time.Now().Add(getSessionDuration())
+	if db.CreateUserSession(sid, expires.Unix(), user.ID, workspace) != nil {
+		return fail()
+	}
+	if old != "" {
+		db.DeleteSession(old)
+		closeWebSockets(func(client *webSocketClient) bool { return client.sessionID == old })
+	}
+	c.Cookie(&fiber.Cookie{Name: SessionCookieName, Value: sid, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", Expires: expires})
+	return switchingPage(c, "/", strconv.FormatInt(user.ID, 10)+":"+strconv.FormatInt(workspace, 10))
+}
+
+func RegisterOIDC(app *fiber.App) {
+	if OIDCEnabled() {
+		app.Get("/auth/oidc/login", oidcStart)
+		app.Get("/auth/oidc/callback", oidcCallback)
+	}
+}

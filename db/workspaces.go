@@ -90,6 +90,12 @@ func migrateWorkspaces() {
 			PRIMARY KEY (workspace_id, user_id)
 		)`,
 		`INSERT OR IGNORE INTO workspaces (id, name) VALUES (1, 'Home')`,
+		`CREATE TABLE IF NOT EXISTS oidc_users (
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+			PRIMARY KEY (issuer, subject)
+		)`,
 		`CREATE TABLE IF NOT EXISTS qnap_users (
 			username TEXT PRIMARY KEY COLLATE BINARY,
 			user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE

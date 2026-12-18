@@ -376,6 +376,13 @@
     "admin_about_privacy": "Cannot see other people's lists unless they join the workspace. After joining they appear in its member list.",
     "admin_about_first": "The first account, created from ADMIN_USER, is an administrator."
   },
+  "oidc": {
+    "failed": "Sign-in failed. Please try again.",
+    "link_error": "Unable to link this account. Ask the administrator to check the account mapping.",
+    "first": "Users appear after their first OIDC sign-in.",
+    "account_managed": "Your identity provider manages your account and password.",
+    "admin_role": "The Koffan server configuration determines administrator access."
+  },
   "qts": {
     "login_title": "Sign in with QTS",
     "open_qts": "Open QTS in another tab",

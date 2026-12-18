@@ -376,6 +376,13 @@
     "admin_about_privacy": "Nie widzą cudzych list, dopóki nie dołączą do przestrzeni. Po dołączeniu pojawiają się na liście jej członków.",
     "admin_about_first": "Pierwsze konto, założone z ADMIN_USER, jest administratorem."
   },
+  "oidc": {
+    "failed": "Logowanie nie powiodło się. Spróbuj ponownie.",
+    "link_error": "Nie można powiązać konta. Skontaktuj się z administratorem.",
+    "first": "Użytkownicy pojawią się po pierwszym logowaniu przez OIDC.",
+    "account_managed": "Dostawca tożsamości zarządza kontem i hasłem.",
+    "admin_role": "Uprawnienia administratora określa konfiguracja serwera Koffan."
+  },
   "qts": {
     "login_title": "Zaloguj się przez QTS",
     "open_qts": "Otwórz QTS w innej karcie",

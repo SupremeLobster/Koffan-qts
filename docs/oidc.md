@@ -1,0 +1,49 @@
+# OpenID Connect for multiple users
+
+This branch supports one OIDC provider per deployment. The existing QTS and password modes remain available separately. OIDC automatically enables multi-user workspaces and disables password sign-in and local account management. The optional token-based REST API remains separate.
+
+## Set up the provider
+
+Register Koffan as a confidential web client. Enable the authorization code flow with PKCE (S256), scopes `openid profile`, and query response mode. Set the exact redirect URI to `https://shopping.mafucat.com/auth/oidc/callback` or replace the origin with your own. Restrict access to the intended users at the provider. Every authorized subject can create an account. Koffan reads the ID token and uses `preferred_username` when available. Otherwise it generates a stable username.
+
+Use the issuer exactly as advertised in discovery. The container needs HTTPS access to discovery, the token endpoint and signing keys, including at startup. The browser needs HTTPS access to the authorization endpoint. Keep the public host and protocol when reverse proxying, forward cookies and WebSocket upgrades, and exclude authorization callback query strings from proxy logs.
+
+## Configure Container Station
+
+Set these variables on the Koffan container. Replace the example issuer and client credentials. Keep secrets out of the repository.
+
+```dotenv
+OIDC_AUTH=true
+OIDC_ISSUER=https://id.example.org/realms/family
+OIDC_CLIENT_ID=koffan
+OIDC_CLIENT_SECRET=replace-with-client-secret
+OIDC_BASE_URL=https://shopping.mafucat.com
+QNAP_AUTH=false
+DISABLE_AUTH=false
+SESSION_DURATION=7d
+```
+
+Set `OIDC_ADMIN_SUB` to the exact case-sensitive subject (`sub`) of your administrator for this client. Without it nobody has server administrator privileges in OIDC mode. Workspace owners can still share their own lists. Administrators can manage all workspaces.
+
+## Keep existing lists
+
+Sync pending offline edits and back up the persistent database before switching. Keep the same /data mount. Before the first OIDC login, get the actual client-specific subject values from the provider. If migrating existing Koffan accounts, set the following optional variables using your real IDs. Enter the JSON directly as the value in Container Station.
+
+```dotenv
+OIDC_ADMIN_SUB=subject-for-admin
+OIDC_ACCOUNT_LINKS={"subject-for-admin":"admin","subject-for-marti":"marti.mas","subject-for-nurieta":"nurieta"}
+```
+
+Each mapping grants access to the named existing account, including all its memberships. Check each subject carefully. A mapping takes effect on first sign-in and persists in SQLite even if removed from the environment. The issuer and subject identify returning users even after a username change. Conflicting usernames are rejected. There is no automatic linking by email or name. Unmapped new accounts start with a private workspace. To share, have the other person sign in first, then add their Koffan username under Workspaces.
+
+## Build and run on the TS-673A
+
+```sh
+git switch oidc-multi-user
+docker buildx build --platform linux/amd64 --pull -t koffan:oidc --load .
+docker save -o koffan-oidc.tar koffan:oidc
+```
+
+Copy the archive to the NAS and run `docker load -i koffan-oidc.tar` in its directory. Recreate the service with that image, your existing volume and port settings, and the variables above. Run one instance against the database.
+
+Sign in from two browser profiles, verify separate lists, then share a workspace and check live updates. Test logout and reopening the app. Logout ends the Koffan session and clears the browser's offline shopping copy. The provider session remains active and can allow another sign-in without a password. Provider revocation does not immediately invalidate an existing Koffan session. Set a shorter SESSION_DURATION if needed. To return to QTS, disable OIDC_AUTH and restore your QNAP_AUTH settings.

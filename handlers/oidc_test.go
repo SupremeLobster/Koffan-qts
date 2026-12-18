@@ -1,0 +1,161 @@
+package handlers
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"html/template"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"shopping-list/db"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/gofiber/fiber/v2"
+	"golang.org/x/oauth2"
+)
+
+func TestOIDCFlow(t *testing.T) {
+	initTestDatabase(t)
+	t.Setenv("MULTI_USER", "false")
+	t.Setenv("DISABLE_AUTH", "false")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		out := json.NewEncoder(w)
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			out.Encode(map[string]string{"issuer": server.URL, "authorization_endpoint": server.URL + "/authorize", "token_endpoint": server.URL + "/token", "jwks_uri": server.URL + "/keys"})
+		case "/keys":
+			out.Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey}}})
+		case "/token":
+			q, _ := url.ParseQuery(r.FormValue("code"))
+			hash := sha256.Sum256([]byte(r.FormValue("code_verifier")))
+			if base64.RawURLEncoding.EncodeToString(hash[:]) != q.Get("code_challenge") {
+				t.Error("wrong verifier")
+			}
+			claims, _ := json.Marshal(fiber.Map{"iss": server.URL, "aud": "client", "sub": q.Get("sub"), "nonce": q.Get("nonce"), "preferred_username": q.Get("username"), "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
+			signed, _ := signer.Sign(claims)
+			token, _ := signed.CompactSerialize()
+			out.Encode(fiber.Map{"access_token": "example", "token_type": "Bearer", "id_token": token})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	a := &oidcLogin{issuer: server.URL, admin: "one", client: server.Client(), config: oauth2.Config{ClientID: "client", ClientSecret: "secret", RedirectURL: "https://shop.example/auth/oidc/callback", Scopes: []string{"openid"}}}
+	if err := a.discover(); err != nil {
+		t.Fatal(err)
+	}
+	old := sso
+	sso = a
+	t.Cleanup(func() { sso = old })
+	app := fiber.New()
+	RegisterOIDC(app)
+	app.Post("/login", Login)
+	app.Post("/logout", Logout)
+	app.Use(AuthMiddleware)
+	app.Get("/", func(c *fiber.Ctx) error { return c.SendString(strconv.FormatBool(CurrentUser(c).IsAdmin)) })
+	login := func(sub, name, bad string) string {
+		start := authDo(t, app, "", "GET", "/auth/oidc/login", nil, nil)
+		u, err := url.Parse(start.location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		if q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" {
+			t.Fatal("missing PKCE or nonce")
+		}
+		q.Set("sub", sub)
+		q.Set("username", name)
+		if bad != "" {
+			q.Set(bad, "wrong")
+		}
+		result := authDo(t, app, "", "GET", "/auth/oidc/callback?state="+q.Get("state")+"&code="+url.QueryEscape(q.Encode()), nil, map[string]string{"Cookie": start.header.Get("Set-Cookie")})
+		for _, cookie := range (&http.Response{Header: result.header}).Cookies() {
+			if cookie.Name == SessionCookieName {
+				return cookie.Value
+			}
+		}
+		return ""
+	}
+	if login("one", "alice", "state") != "" || login("one", "alice", "nonce") != "" || db.CountUsers() != 0 {
+		t.Fatal("invalid OIDC flow accepted")
+	}
+	alice := login("one", "alice", "")
+	bob := login("two", "bob", "")
+	first, e := db.GetSession(alice)
+	if e != nil {
+		t.Fatal(e)
+	}
+	second, e := db.GetSession(bob)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !MultiUser() || first.UserID == second.UserID || first.WorkspaceID == second.WorkspaceID || db.MemberRole(first.WorkspaceID, second.UserID) != "" {
+		t.Fatal("workspace isolation failed")
+	}
+	admin := authDo(t, app, alice, "GET", "/", nil, nil)
+	member, _ := db.GetUserByID(second.UserID)
+	if admin.body != "true" || authDo(t, app, bob, "GET", "/", nil, nil).body != "false" || login("other", "alice", "") != "" {
+		t.Fatal("incorrect administrator or unsafe account linking")
+	}
+	again, e := db.GetSession(login("one", "renamed", ""))
+	if e != nil || again.UserID != first.UserID {
+		t.Fatal("identity changed on rename")
+	}
+	if authDo(t, app, alice, "GET", "/", nil, nil).status != 200 {
+		t.Fatal("session rejected")
+	}
+	if authDo(t, app, sessionFor(t, member, second.WorkspaceID), "GET", "/", nil, nil).status == 200 {
+		t.Fatal("password session accepted")
+	}
+	authDo(t, app, alice, "POST", "/logout", nil, nil)
+	if _, err := db.GetSession(alice); err == nil {
+		t.Fatal("logout failed")
+	}
+}
+
+func TestOIDCExplicitQTSLink(t *testing.T) {
+	initTestDatabase(t)
+	original, err := db.EnsureQNAPUser("alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := db.EnsureOIDCUser("issuer", "123", "different", "alice", false)
+	if err != nil || linked.ID != original.ID {
+		t.Fatal("explicit link failed", err)
+	}
+	if _, err = db.EnsureOIDCUser("other", "123", "different", "alice", false); err == nil {
+		t.Fatal("identity reassigned")
+	}
+}
+
+func TestOIDCLoginPage(t *testing.T) {
+	tmpl, err := template.New("login").Funcs(template.FuncMap{"asset": func(s string) string { return s }, "toJSON": func(any) string { return "" }}).ParseFiles("../templates/login.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err = tmpl.ExecuteTemplate(&out, "login", fiber.Map{"OIDC": true, "MultiUser": true, "Error": "link"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `action="/auth/oidc/login"`) || !strings.Contains(out.String(), "oidc.link_error") || strings.Contains(out.String(), `name="password"`) {
+		t.Fatal("incorrect login controls")
+	}
+}

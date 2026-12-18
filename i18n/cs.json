@@ -376,6 +376,13 @@
     "admin_about_privacy": "Cizí seznamy nevidí, dokud se do prostoru nepřipojí. Po připojení se objeví v seznamu jeho členů.",
     "admin_about_first": "První účet, vytvořený z ADMIN_USER, je administrátor."
   },
+  "oidc": {
+    "failed": "Přihlášení selhalo. Zkuste to znovu.",
+    "link_error": "Účet nelze propojit. Kontaktujte správce.",
+    "first": "Uživatelé se zobrazí po prvním přihlášení přes OIDC.",
+    "account_managed": "Účet a heslo spravuje poskytovatel identity.",
+    "admin_role": "Správce určuje konfigurace serveru Koffan."
+  },
   "qts": {
     "login_title": "Přihlásit se přes QTS",
     "open_qts": "Otevřít QTS na jiné kartě",

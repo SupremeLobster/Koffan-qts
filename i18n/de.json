@@ -376,6 +376,13 @@
     "admin_about_privacy": "Können die Listen anderer erst sehen, wenn sie der Gruppe beitreten. Nach dem Beitritt erscheinen sie in der Mitgliederliste.",
     "admin_about_first": "Das erste Konto, angelegt aus ADMIN_USER, ist ein Administrator."
   },
+  "oidc": {
+    "failed": "Anmeldung fehlgeschlagen. Bitte erneut versuchen.",
+    "link_error": "Konto konnte nicht verknüpft werden. Bitte die Administration kontaktieren.",
+    "first": "Benutzer erscheinen nach der ersten OIDC-Anmeldung.",
+    "account_managed": "Ihr Identitätsanbieter verwaltet Konto und Passwort.",
+    "admin_role": "Die Serverkonfiguration von Koffan legt die Administratorrechte fest."
+  },
   "qts": {
     "login_title": "Mit QTS anmelden",
     "open_qts": "QTS in einem anderen Tab öffnen",

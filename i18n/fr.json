@@ -376,6 +376,13 @@
     "admin_about_privacy": "Ils ne voient pas les listes des autres tant qu'ils ne rejoignent pas l'espace. Une fois qu'ils l'ont rejoint, ils apparaissent dans la liste de ses membres.",
     "admin_about_first": "Le premier compte, créé à partir de ADMIN_USER, est un administrateur."
   },
+  "oidc": {
+    "failed": "Échec de la connexion. Réessayez.",
+    "link_error": "Impossible de lier le compte. Contactez votre administrateur.",
+    "first": "Les utilisateurs apparaissent après leur première connexion OIDC.",
+    "account_managed": "Votre fournisseur d’identité gère votre compte et votre mot de passe.",
+    "admin_role": "La configuration du serveur Koffan définit les droits d’administration."
+  },
   "qts": {
     "login_title": "Se connecter avec QTS",
     "open_qts": "Ouvrir QTS dans un autre onglet",

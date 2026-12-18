@@ -376,6 +376,13 @@
     "admin_about_privacy": "Kan ikke se andres lister med mindre de blir med i gruppen. Etter at de har blitt med, vises de i medlemslisten.",
     "admin_about_first": "Den første kontoen, opprettet fra ADMIN_USER, er en administrator."
   },
+  "oidc": {
+    "failed": "Innlogging mislyktes. Prøv igjen.",
+    "link_error": "Kan ikke koble kontoen. Kontakt administratoren.",
+    "first": "Brukere vises etter første innlogging med OIDC.",
+    "account_managed": "Identitetsleverandøren administrerer kontoen og passordet ditt.",
+    "admin_role": "Serverinnstillingene i Koffan bestemmer administratortilgangen."
+  },
   "qts": {
     "login_title": "Logg inn med QTS",
     "open_qts": "Åpne QTS i en annen fane",

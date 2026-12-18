@@ -376,6 +376,13 @@
 		"admin_about_privacy": "Nemato kitų žmonių sąrašų, kol neprisijungia prie erdvės. Prisijungę atsiranda jos narių sąraše.",
 		"admin_about_first": "Pirmoji paskyra, sukurta pagal ADMIN_USER, turi administratoriaus teises."
 	},
+  "oidc": {
+    "failed": "Prisijungti nepavyko. Bandykite dar kartą.",
+    "link_error": "Nepavyko susieti paskyros. Kreipkitės į administratorių.",
+    "first": "Naudotojai pasirodo pirmą kartą prisijungę per OIDC.",
+    "account_managed": "Paskyrą ir slaptažodį tvarko tapatybės teikėjas.",
+    "admin_role": "Administratoriaus teises nustato „Koffan“ serverio konfigūracija."
+  },
   "qts": {
     "login_title": "Prisijungti per QTS",
     "open_qts": "Atverti QTS kitame skirtuke",

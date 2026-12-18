@@ -376,6 +376,13 @@
     "admin_about_privacy": "除非加入空间，否则看不到他人的列表。加入后会出现在该空间的成员列表中。",
     "admin_about_first": "通过 ADMIN_USER 创建的第一个账户是管理员。"
   },
+  "oidc": {
+    "failed": "登录失败，请重试。",
+    "link_error": "无法关联账户，请联系管理员。",
+    "first": "用户首次通过 OIDC 登录后才会显示。",
+    "account_managed": "您的账户和密码由身份提供商管理。",
+    "admin_role": "管理员权限由 Koffan 服务器配置决定。"
+  },
   "qts": {
     "login_title": "使用 QTS 登录",
     "open_qts": "在其他标签页中打开 QTS",

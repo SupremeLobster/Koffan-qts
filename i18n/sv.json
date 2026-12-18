@@ -376,6 +376,13 @@
     "admin_about_privacy": "Kan inte se andras listor om de inte går med i gruppen. När de har gått med syns de i gruppens medlemslista.",
     "admin_about_first": "Det första kontot, skapat från ADMIN_USER, är en administratör."
   },
+  "oidc": {
+    "failed": "Inloggningen misslyckades. Försök igen.",
+    "link_error": "Det gick inte att länka kontot. Kontakta administratören.",
+    "first": "Användare visas efter första inloggningen med OIDC.",
+    "account_managed": "Din identitetsleverantör hanterar konto och lösenord.",
+    "admin_role": "Koffans serverinställningar styr administratörsbehörigheten."
+  },
   "qts": {
     "login_title": "Logga in med QTS",
     "open_qts": "Öppna QTS i en annan flik",

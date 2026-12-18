@@ -174,11 +174,18 @@ func GetWorkspacesPage(c *fiber.Ctx) error {
 	var users []db.User
 	if user.IsAdmin {
 		users, _ = db.ListUsers()
+		if OIDCEnabled() {
+			for i := range users {
+				subject, err := db.OIDCSubject(users[i].ID, sso.issuer)
+				users[i].IsAdmin = err == nil && subject == sso.admin
+			}
+		}
 	}
 
 	return c.Render("workspaces", withPageI18n(c, fiber.Map{
 		"Error":            knownCode(workspaceErrors, c.Query("error")),
 		"QNAPAuth":         QNAPAuthEnabled(),
+		"OIDC":             OIDCEnabled(),
 		"Notice":           knownCode(workspaceNotices, c.Query("notice")),
 		"Others":           others,
 		"Members":          members,
@@ -349,6 +356,9 @@ func RequireAdmin(c *fiber.Ctx) error {
 // CreateUserAccount lets an administrator create an account. There is no
 // e-mail or self-service sign-up: the administrator hands over the password.
 func CreateUserAccount(c *fiber.Ctx) error {
+	if OIDCEnabled() {
+		return sendError(c, 403, "error.forbidden")
+	}
 	if QNAPAuthEnabled() {
 		return c.Status(fiber.StatusForbidden).SendString("Manage accounts in QTS.")
 	}
@@ -389,6 +399,9 @@ func CreateUserAccount(c *fiber.Ctx) error {
 
 // DeleteUserAccount removes an account (never your own).
 func DeleteUserAccount(c *fiber.Ctx) error {
+	if OIDCEnabled() {
+		return sendError(c, 403, "error.forbidden")
+	}
 	if QNAPAuthEnabled() {
 		return c.Status(fiber.StatusForbidden).SendString("Manage accounts in QTS.")
 	}
@@ -413,6 +426,9 @@ func DeleteUserAccount(c *fiber.Ctx) error {
 // the current one, so a session left open on someone else's device cannot be
 // used to lock the owner out, and wrong guesses count against the login limit.
 func ChangeOwnPassword(c *fiber.Ctx) error {
+	if OIDCEnabled() {
+		return sendError(c, 403, "error.forbidden")
+	}
 	if QNAPAuthEnabled() {
 		return c.Status(fiber.StatusForbidden).SendString("Manage passwords in QTS.")
 	}
@@ -436,6 +452,9 @@ func ChangeOwnPassword(c *fiber.Ctx) error {
 // someone who forgot theirs. There is no e-mail reset: the administrator hands
 // the new password over, as when creating the account.
 func ResetUserPassword(c *fiber.Ctx) error {
+	if OIDCEnabled() {
+		return sendError(c, 403, "error.forbidden")
+	}
 	if QNAPAuthEnabled() {
 		return c.Status(fiber.StatusForbidden).SendString("Manage passwords in QTS.")
 	}

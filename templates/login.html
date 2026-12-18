@@ -85,18 +85,23 @@
     <div class="bg-white dark:bg-stone-800 p-8 rounded-2xl border border-stone-200 dark:border-stone-700 shadow-sm w-full max-w-sm">
         <div class="text-center mb-8">
             <img src="/static/koffan-logo.webp" alt="Koffan Logo" class="h-16 mx-auto mb-4">
-            <p class="text-sm text-stone-400 dark:text-stone-500 mt-1" x-text="t('login.subtitle')"></p>
+            <p class="text-sm text-stone-400 dark:text-stone-500 mt-1" {{if not .OIDC}}x-text="t('login.subtitle')"{{end}}></p>
         </div>
 
         {{if eq .Error "rate_limited"}}
         <div class="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 px-4 py-3 rounded-xl mb-6 text-sm"
              x-text="t('login.error_rate_limited')">
         </div>
+        {{else if and .OIDC .Error}}
+        <p class="text-red-600 dark:text-red-400 mb-6" x-text="t('{{if eq .Error "link"}}oidc.link_error{{else}}oidc.failed{{end}}')"></p>
         {{else if .Error}}
         <div class="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 px-4 py-3 rounded-xl mb-6 text-sm" x-text="t({{if .MultiUser}}'login.error_invalid_account'{{else}}'login.error_invalid'{{end}})">
         </div>
         {{end}}
 
+        {{if .OIDC}}
+        <form action="/auth/oidc/login" method="GET">
+        {{else}}
         <form action="/login" method="POST">
             {{if .MultiUser}}
             <div class="mb-4">
@@ -130,10 +135,11 @@
                 >
             </div>
 
+            {{end}}
             <button
                 type="submit"
                 class="w-full bg-pink-400 hover:bg-pink-500 text-white font-medium py-3 px-4 rounded-lg focus:outline-none focus:ring-2 focus:ring-pink-400 focus:ring-offset-2 dark:focus:ring-offset-stone-800 transition-colors"
-                x-text="t('login.submit')"
+                x-text="t('login.submit'){{if .OIDC}} + ' · OIDC'{{end}}"
             >
             </button>
         </form>

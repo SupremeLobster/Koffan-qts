@@ -376,6 +376,13 @@
     "admin_about_privacy": "Ze zien de lijsten van anderen pas als ze lid worden van de groep. Daarna staan ze in de ledenlijst van de groep.",
     "admin_about_first": "Het eerste account, aangemaakt vanuit ADMIN_USER, is een beheerder."
   },
+  "oidc": {
+    "failed": "Aanmelden mislukt. Probeer het opnieuw.",
+    "link_error": "Kan account niet koppelen. Neem contact op met de beheerder.",
+    "first": "Gebruikers verschijnen na hun eerste OIDC-aanmelding.",
+    "account_managed": "Je identiteitsprovider beheert je account en wachtwoord.",
+    "admin_role": "De instellingen van de Koffan-server bepalen de beheerdersrechten."
+  },
   "qts": {
     "login_title": "Aanmelden met QTS",
     "open_qts": "QTS in een ander tabblad openen",

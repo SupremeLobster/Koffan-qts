@@ -37,6 +37,10 @@ func main() {
 		log.Fatal("Invalid QNAP authentication configuration: ", err)
 	}
 
+	if err := handlers.InitOIDC(); err != nil {
+		log.Fatal(err)
+	}
+
 	// Initialize i18n first (before db, so migrations can use translations)
 	if err := i18n.Init(); err != nil {
 		log.Fatal("Failed to initialize i18n:", err)
@@ -73,7 +77,7 @@ func main() {
 	}
 
 	// With accounts enabled, make sure someone can sign in.
-	if handlers.MultiUser() && !handlers.QNAPAuthEnabled() {
+	if handlers.MultiUser() && !handlers.QNAPAuthEnabled() && !handlers.OIDCEnabled() {
 		admin := strings.TrimSpace(os.Getenv("ADMIN_USER"))
 		if admin == "" {
 			admin = "admin"
@@ -211,7 +215,7 @@ func main() {
 	})
 
 	// Middleware
-	app.Use(logger.New())
+	app.Use(logger.New(logger.Config{Next: func(c *fiber.Ctx) bool { return strings.HasPrefix(strings.ToLower(c.Path()), "/auth/oidc/") }}))
 	app.Use(recover.New())
 	app.Use(compress.New(compress.Config{Level: compress.LevelBestSpeed}))
 
@@ -267,6 +271,7 @@ func main() {
 	})
 
 	// Auth routes (before middleware)
+	handlers.RegisterOIDC(app)
 	app.Get("/login", handlers.LoginPage)
 	app.Post("/login", handlers.LoginRateLimitMiddleware, handlers.Login)
 	app.Post("/logout", handlers.Logout)

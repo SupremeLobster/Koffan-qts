@@ -376,6 +376,13 @@
     "admin_about_privacy": "Non vedono le liste delle altre persone a meno che non si uniscano allo spazio. Dopo essersi uniti compaiono nell'elenco dei suoi membri.",
     "admin_about_first": "Il primo account, creato da ADMIN_USER, è un amministratore."
   },
+  "oidc": {
+    "failed": "Accesso non riuscito. Riprova.",
+    "link_error": "Impossibile collegare l’account. Contatta l’amministratore.",
+    "first": "Gli utenti compaiono dopo il primo accesso OIDC.",
+    "account_managed": "Il gestore dell’identità gestisce account e password.",
+    "admin_role": "I privilegi di amministratore dipendono dalla configurazione del server Koffan."
+  },
   "qts": {
     "login_title": "Accedi con QTS",
     "open_qts": "Apri QTS in un'altra scheda",

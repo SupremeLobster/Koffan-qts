@@ -1,3 +1,5 @@
+> **[OIDC multi-user setup and migration](docs/oidc.md)** for the oidc-multi-user branch.
+
 > **QNAP QTS integration:** This branch supports per-user QTS accounts and
 > private Koffan workspaces, with administrator privileges supplied by QTS.
 > See [QTS setup and migration](docs/qnap-qts.md). The included
