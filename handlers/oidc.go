@@ -107,8 +107,8 @@ func (a *oidcLogin) discover() error {
 		a.provider = provider
 	}
 	a.verifier = provider.VerifierContext(ctx, &oidc.Config{ClientID: a.config.ClientID})
-	// Keep older provider-bound sessions from becoming independent sessions.
-	a.prefix = fmt.Sprintf("oidc-local-%x-", sha256.Sum256([]byte(a.issuer+"\x00"+a.config.ClientID+"\x00"+a.admin)))
+	// Require a fresh sign-in for sessions created before provider session IDs were stored.
+	a.prefix = fmt.Sprintf("oidc-bc-%x-", sha256.Sum256([]byte(a.issuer+"\x00"+a.config.ClientID+"\x00"+a.admin)))
 	return nil
 }
 
@@ -153,6 +153,7 @@ func oidcCallback(c *fiber.Ctx) error {
 		return fail()
 	}
 	var claims struct {
+		SessionID  string `json:"sid"`
 		Authorized string `json:"azp"`
 	}
 	if id.Claims(&claims) != nil || (claims.Authorized != "" || len(id.Audience) > 1) && claims.Authorized != sso.config.ClientID {
@@ -190,7 +191,7 @@ func oidcCallback(c *fiber.Ctx) error {
 	}
 	sid := sso.prefix + generateSessionID()
 	expires := time.Now().Add(getSessionDuration())
-	if db.CreateUserSession(sid, expires.Unix(), user.ID, workspace) != nil {
+	if db.CreateOIDCSession(sid, expires.Unix(), user.ID, workspace, claims.SessionID) != nil {
 		return fail()
 	}
 	if old != "" {
@@ -203,6 +204,7 @@ func oidcCallback(c *fiber.Ctx) error {
 
 func RegisterOIDC(app *fiber.App) {
 	if OIDCEnabled() {
+		app.Post("/auth/oidc/backchannel-logout", oidcBackchannelLogout)
 		app.Get("/auth/oidc/login", oidcStart)
 		app.Get("/auth/oidc/callback", oidcCallback)
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/websocket/v2"
 	"golang.org/x/oauth2"
 )
 
@@ -73,7 +74,7 @@ func TestOIDCFlow(t *testing.T) {
 			if base64.RawURLEncoding.EncodeToString(hash[:]) != q.Get("code_challenge") {
 				t.Error("wrong verifier")
 			}
-			claims, _ := json.Marshal(fiber.Map{"iss": server.URL, "aud": "client", "sub": q.Get("sub"), "nonce": q.Get("nonce"), "preferred_username": q.Get("username"), "name": "Stale Name", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
+			claims, _ := json.Marshal(fiber.Map{"iss": server.URL, "aud": "client", "sub": q.Get("sub"), "sid": q.Get("username"), "nonce": q.Get("nonce"), "preferred_username": q.Get("username"), "name": "Stale Name", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
 			signed, _ := signer.Sign(claims)
 			token, _ := signed.CompactSerialize()
 			out.Encode(fiber.Map{"access_token": q.Get("sub"), "token_type": "Bearer", "id_token": token})
@@ -135,7 +136,7 @@ func TestOIDCFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSession := strings.Replace(a.prefix, "oidc-local-", "oidc-", 1) + generateSessionID()
+	oldSession := strings.Replace(a.prefix, "oidc-bc-", "oidc-local-", 1) + generateSessionID()
 	if err := db.CreateUserSession(oldSession, time.Now().Add(time.Hour).Unix(), legacy.ID, workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +192,84 @@ func TestOIDCFlow(t *testing.T) {
 	if authDo(t, app, sessionFor(t, member, second.WorkspaceID), "GET", "/", nil, nil).status == 200 {
 		t.Fatal("password session accepted")
 	}
+	t.Run("backchannel", func(t *testing.T) {
+		first := login("three", "phone", "")
+		other := login("three", "desktop", "")
+		if first == "" || other == "" {
+			t.Fatal("login failed")
+		}
+		post := func(raw string) int {
+			return authDo(t, app, "", "POST", "/auth/oidc/backchannel-logout", url.Values{"logout_token": {raw}}, nil).status
+		}
+		sign := func(fields fiber.Map) string {
+			now := time.Now().Unix()
+			claims := fiber.Map{"iss": server.URL, "aud": "client", "iat": now, "exp": now + 120, "jti": generateSessionID(), "events": fiber.Map{logoutEvent: fiber.Map{}}}
+			for k, v := range fields {
+				claims[k] = v
+			}
+			payload, err := json.Marshal(claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signed, err := signer.Sign(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := signed.CompactSerialize()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		for _, invalid := range []fiber.Map{
+			{}, {"sub": "three", "sid": nil}, {"sub": "three", "sid": ""}, {"sub": "three", "nonce": ""}, {"sub": "three", "aud": "elsewhere"}, {"sub": "three", "iss": "https://other.invalid"},
+			{"sub": "three", "exp": 1}, {"sub": "three", "iat": 1}, {"sub": "three", "jti": ""}, {"sub": "three", "events": fiber.Map{}},
+		} {
+			if post(sign(invalid)) != 400 {
+				t.Fatalf("accepted invalid token: %v", invalid)
+			}
+		}
+		if post(sign(fiber.Map{"sub": "three"})+"broken") != 400 {
+			t.Fatal("bad signature accepted")
+		}
+		if post(sign(fiber.Map{"sub": "two", "sid": "phone"})) != 200 {
+			t.Fatal("unknown session should succeed")
+		}
+		if _, err := db.GetSession(first); err != nil {
+			t.Fatal("mismatched logout ended a session")
+		}
+		socket := newWebSocketClient(&recordingWebSocketWriter{})
+		socket.sessionID = first
+		conn := new(websocket.Conn)
+		clientsMu.Lock()
+		clients[conn] = socket
+		clientsMu.Unlock()
+		defer func() { clientsMu.Lock(); delete(clients, conn); clientsMu.Unlock(); socket.close() }()
+		if post(sign(fiber.Map{"sid": "phone"})) != 200 {
+			t.Fatal("sid logout failed")
+		}
+		waitForWebSocketSignal(t, socket.stopped, "socket remained open")
+		if _, err := db.GetSession(first); err == nil {
+			t.Fatal("revoked session still active")
+		}
+		if _, err := db.GetSession(other); err != nil {
+			t.Fatal("unrelated device logged out")
+		}
+		raw := sign(fiber.Map{"sub": "three"})
+		if post(raw) != 200 {
+			t.Fatal("subject logout failed")
+		}
+		if _, err := db.GetSession(other); err == nil {
+			t.Fatal("subject logout missed session")
+		}
+		fresh := login("three", "new", "")
+		if post(raw) != 200 {
+			t.Fatal("retry failed")
+		}
+		if _, err := db.GetSession(fresh); err != nil {
+			t.Fatal("retry revoked new session")
+		}
+	})
 	// Recreate the OIDC configuration as on restart, then take the provider offline.
 	restarted := &oidcLogin{issuer: a.issuer, admin: a.admin, client: server.Client(), config: a.config}
 	if err := restarted.discover(); err != nil {

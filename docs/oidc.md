@@ -33,9 +33,19 @@ Set `OIDC_ADMIN_SUB` to the exact case-sensitive subject (`sub`) of your adminis
 
 Koffan uses OIDC at sign-in and discards provider tokens after verifying the profile. It stores a separate session in SQLite and sets a secure browser cookie. `SESSION_DURATION` sets the fixed lifetime at sign-in (default `7d`). For example, set `SESSION_DURATION=12h` for twelve hours. Changing the setting affects new sessions only.
 
-Provider logout, token expiry and provider-side account revocation do not end an existing Koffan session. Choose a shorter lifetime if you need changes to provider access to take effect sooner. Koffan checks its own session and workspace permissions for protected requests, including offline sync and WebSocket connections. Local logout ends the Koffan session.
+Koffan does not poll the provider or tie sessions to access token expiry. Provider logout or revocation ends a local session only when Koffan receives a valid logout notification. Koffan checks its own session and workspace permissions for protected requests, including offline sync and WebSocket connections. Local logout ends the Koffan session.
 
-When upgrading from provider-bound sessions, sign in once again. Later restarts preserve sessions with the same database, issuer, client ID and administrator subject. Startup still requires provider discovery. Remove `OIDC_REFRESH` and `OIDC_PROMPT_CONSENT` from the container configuration. Both are ignored. Koffan no longer requests `offline_access` or forces consent, and you can disable refresh tokens on its qts-oidc client.
+When upgrading to back-channel logout support, sign in once again so Koffan can record the provider session ID. Later restarts preserve sessions with the same database, issuer, client ID and administrator subject. Startup still requires provider discovery. Remove `OIDC_REFRESH` and `OIDC_PROMPT_CONSENT` from the container configuration. Both are ignored. Koffan no longer requests `offline_access` or forces consent, and you can disable refresh tokens on its qts-oidc client.
+
+## OIDC back-channel logout
+
+In qts-oidc, edit the Koffan application and set **Back-channel logout URL** to `https://shopping.mafucat.com/auth/oidc/backchannel-logout`, replacing the origin with your own. Keep the existing callback URL. No new Koffan variables are required. Configure this before signing in because qts-oidc includes the session ID in new ID tokens when back-channel logout is enabled.
+
+Allow the provider to POST directly to this HTTPS endpoint through the reverse proxy without a browser login or redirect. The provider library can block private and loopback IP destinations. Check DNS and reachability from the provider container. Koffan verifies the signed logout token, including issuer, audience, expiry and event, and accepts tokens issued within five minutes. Keep both clocks synchronized.
+
+A session ID (`sid`) targets only matching sessions. A subject (`sub`) alone signs that user out across devices. A token containing both must match both. Koffan closes affected live connections and rejects subsequent requests. Previously downloaded offline data cannot be remotely erased. qts-oidc can also send signed logout notifications during expired session cleanup. Koffan honors those just like explicit sign-outs.
+
+To test, sign in to Koffan in two independent browser profiles. Sign out of qts-oidc in one profile, then reload Workspaces in both. The first should require sign-in and the second should remain signed in. If delivery fails, check the proxy logs for a POST returning HTTP 200 without logging the token or request body.
 
 ## Keep existing lists
 

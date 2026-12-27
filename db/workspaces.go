@@ -90,6 +90,10 @@ func migrateWorkspaces() {
 			PRIMARY KEY (workspace_id, user_id)
 		)`,
 		`INSERT OR IGNORE INTO workspaces (id, name) VALUES (1, 'Home')`,
+		`CREATE TABLE IF NOT EXISTS oidc_logouts (
+			scope TEXT NOT NULL, jti TEXT NOT NULL, expires_at INTEGER NOT NULL,
+			PRIMARY KEY (scope, jti)
+		)`,
 		`CREATE TABLE IF NOT EXISTS oidc_users (
 			issuer TEXT NOT NULL,
 			subject TEXT NOT NULL,
@@ -112,6 +116,7 @@ func migrateWorkspaces() {
 	}
 
 	addColumn("workspaces", "icon", "TEXT NOT NULL DEFAULT '"+DefaultWorkspaceIcon+"'")
+	addColumn("sessions", "oidc_sid", "TEXT")
 	addColumn("sessions", "user_id", "INTEGER")
 	addColumn("sessions", "workspace_id", "INTEGER")
 	addColumn("lists", "workspace_id", "INTEGER NOT NULL DEFAULT 1")

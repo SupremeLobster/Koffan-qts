@@ -96,3 +96,48 @@ func OIDCSubject(userID int64, issuer string) (string, error) {
 	err := DB.QueryRow("SELECT subject FROM oidc_users WHERE user_id=? AND issuer=?", userID, issuer).Scan(&subject)
 	return subject, err
 }
+
+func CreateOIDCSession(id string, expiresAt, userID, workspaceID int64, providerSID string) error {
+	_, err := DB.Exec(`INSERT INTO sessions (id, expires_at, user_id, workspace_id, oidc_sid)
+		VALUES (?, ?, ?, ?, ?)`, id, expiresAt, userID, workspaceID, providerSID)
+	return err
+}
+
+// Record delivery and revoke matching sessions atomically. A retry must never
+// revoke a new login, even after a restart or for a subject-wide notification.
+func LogoutOIDCSessions(prefix, issuer, subject, sid, jti string, now, expires int64) (map[string]bool, error) {
+	tx, err := DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM oidc_logouts WHERE expires_at <= ?", now); err != nil {
+		return nil, err
+	}
+	result, err := tx.Exec("INSERT INTO oidc_logouts VALUES (?, ?, ?) ON CONFLICT DO NOTHING", prefix, jti, expires)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return nil, err
+	}
+	rows, err := tx.Query(`DELETE FROM sessions WHERE id GLOB ? AND (? = '' OR oidc_sid = ?)
+		AND user_id IN (SELECT user_id FROM oidc_users WHERE issuer = ? AND (? = '' OR subject = ?))
+		RETURNING id`, prefix+"*", sid, sid, issuer, subject, subject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, tx.Commit()
+}
