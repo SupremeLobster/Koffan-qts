@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -44,7 +43,6 @@ type webSocketClient struct {
 	sessionID   string
 	expiresAt   int64
 	qnapSID     string
-	oidcSubject string
 }
 
 type webSocketWriter interface {
@@ -110,17 +108,6 @@ func (client *webSocketClient) writeLoop() {
 		case <-client.done:
 			return
 		case data := <-client.outgoing:
-			// Check before sending private data. Heartbeats alone must not extend NAS idle time.
-			if client.oidcSubject != "" {
-				status := sso.check(context.Background(), client.sessionID, client.oidcSubject)
-				if status != 200 {
-					if status == 401 {
-						sso.forget(client.sessionID)
-					}
-					_ = client.close()
-					return
-				}
-			}
 			if err := client.writeMessage(websocket.TextMessage, data); err != nil {
 				log.Printf("Failed to send WebSocket message to client: %v", err)
 				_ = client.close()
@@ -154,7 +141,6 @@ type WebSocketMessage struct {
 func WebSocketHandler(c *websocket.Conn) {
 	client := newWebSocketClient(c)
 	client.workspaceID = workspaceFromLocals(c.Locals(localWorkspace))
-	client.oidcSubject, _ = c.Locals("oidc_subject").(string)
 	client.qnapSID, _ = c.Locals(localQNAPSID).(string)
 	if user, ok := c.Locals(localUser).(*db.User); ok {
 		client.userID = user.ID
@@ -311,7 +297,7 @@ func broadcast(workspaceID int64, eventType string, data interface{}) {
 		}
 		// A socket outlives the page load that opened it; once its session has
 		// expired it is dropped instead of being fed further updates.
-		if client.expiresAt != 0 && client.expiresAt < now {
+		if client.expiresAt != 0 && client.expiresAt <= now {
 			_ = client.close()
 			continue
 		}

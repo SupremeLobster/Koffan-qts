@@ -31,11 +31,11 @@ Set `OIDC_ADMIN_SUB` to the exact case-sensitive subject (`sub`) of your adminis
 
 ## Session lifetime
 
-Koffan checks UserInfo for every protected browser request, including offline sync and WebSocket upgrades, and before sending private WebSocket updates. This adds a provider round trip. With qts-oidc these checks validate the NAS session and count as activity. Idle WebSocket pings skip the check. Other providers may keep accepting access tokens after browser logout.
+Koffan uses OIDC at sign-in and discards provider tokens after verifying the profile. It stores a separate session in SQLite and sets a secure browser cookie. `SESSION_DURATION` sets the fixed lifetime at sign-in (default `7d`). For example, set `SESSION_DURATION=12h` for twelve hours. Changing the setting affects new sessions only.
 
-When the provider rejects the token or returns a different subject, Koffan ends that session and requires sign-in. If the provider is unavailable, Koffan blocks the operation with HTTP 503 and allows retry. Already downloaded data remains available offline. Synchronization requires a valid session.
+Provider logout, token expiry and provider-side account revocation do not end an existing Koffan session. Choose a shorter lifetime if you need changes to provider access to take effect sooner. Koffan checks its own session and workspace permissions for protected requests, including offline sync and WebSocket connections. Local logout ends the Koffan session.
 
-By default, sign in again when the access token expires (normally five minutes on qts-oidc). For longer sessions, enable **Allow refresh tokens with consent** for the Koffan client in qts-oidc and set `OIDC_REFRESH=true` on Koffan. This requests `offline_access` and consent. Koffan renews tokens on demand when the provider issues a refresh token. `SESSION_DURATION` caps the local session even with renewal. Tokens live only in server memory, so upgrading or restarting Koffan requires signing in again.
+When upgrading from provider-bound sessions, sign in once again. Later restarts preserve sessions with the same database, issuer, client ID and administrator subject. Startup still requires provider discovery. Remove `OIDC_REFRESH` and `OIDC_PROMPT_CONSENT` from the container configuration. Both are ignored. Koffan no longer requests `offline_access` or forces consent, and you can disable refresh tokens on its qts-oidc client.
 
 ## Keep existing lists
 

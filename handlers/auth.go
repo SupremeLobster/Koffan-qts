@@ -207,9 +207,6 @@ func Logout(c *fiber.Ctx) error {
 	}
 	sessionID := c.Cookies(SessionCookieName)
 	if sessionID != "" {
-		if OIDCEnabled() {
-			sso.sessions.Delete(sessionID)
-		}
 		db.DeleteSession(sessionID)
 		closeWebSockets(func(client *webSocketClient) bool { return client.sessionID == sessionID })
 	}
@@ -233,6 +230,16 @@ func clearSessionCookie(c *fiber.Ctx) {
 		SameSite: "Lax",
 		Path:     "/",
 	})
+}
+
+func oidcLoginRequired(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "no-store")
+	if c.Get("X-Koffan-User") != "" || strings.HasPrefix(c.Path(), "/api/") || c.Path() == "/ws" || c.Method() != fiber.MethodGet || c.Get("HX-Request") == "true" {
+		c.Set("HX-Redirect", "/login")
+		c.Set("X-Koffan-Login", "required")
+		return c.Status(401).JSON(fiber.Map{"error": "login_required"})
+	}
+	return c.Redirect("/login")
 }
 
 // redirectToLogin sends a browser to the login page and tells HTMX requests to
@@ -289,7 +296,7 @@ func AuthMiddleware(c *fiber.Ctx) error {
 		return redirectToLogin(c)
 	}
 
-	if session.ExpiresAt < time.Now().Unix() {
+	if session.ExpiresAt <= time.Now().Unix() {
 		log.Printf("[AUTH] Session expired for %s %s (expired: %d, now: %d)", c.Method(), path, session.ExpiresAt, time.Now().Unix())
 		db.DeleteSession(sessionID)
 		clearSessionCookie(c)
@@ -386,16 +393,6 @@ func attachUserScope(c *fiber.Ctx, session *db.Session, path string) error {
 		if err != nil {
 			return reject()
 		}
-		switch sso.check(c.UserContext(), session.ID, subject) {
-		case 401:
-			sso.forget(session.ID)
-			clearSessionCookie(c)
-			return oidcLoginRequired(c)
-		case 200:
-		default:
-			return c.SendStatus(503)
-		}
-		c.Locals("oidc_subject", subject)
 		user.IsAdmin = subject == sso.admin
 		if claimed := c.Get("X-Koffan-User"); claimed != "" && claimed != strconv.FormatInt(user.ID, 10) {
 			c.Set(WorkspaceMismatchHeader, "1")

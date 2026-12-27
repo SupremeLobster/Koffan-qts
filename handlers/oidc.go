@@ -13,7 +13,6 @@ import (
 	"shopping-list/db"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -22,8 +21,6 @@ import (
 )
 
 type oidcLogin struct {
-	sessions              sync.Map
-	refresh               bool
 	config                oauth2.Config
 	verifier              *oidc.IDTokenVerifier
 	provider              *oidc.Provider
@@ -51,10 +48,6 @@ func InitOIDC() error {
 		return errors.New("OIDC_BASE_URL must be Koffan's public HTTPS origin")
 	}
 	a.config = oauth2.Config{ClientID: os.Getenv("OIDC_CLIENT_ID"), ClientSecret: os.Getenv("OIDC_CLIENT_SECRET"), RedirectURL: origin.String() + "/auth/oidc/callback", Scopes: []string{oidc.ScopeOpenID, "profile"}}
-	a.refresh = os.Getenv("OIDC_REFRESH") == "true"
-	if a.refresh {
-		a.config.Scopes = append(a.config.Scopes, "offline_access")
-	}
 	if os.Getenv("OIDC_REQUEST_EMAIL") == "true" {
 		a.config.Scopes = append(a.config.Scopes, "email")
 	}
@@ -114,7 +107,8 @@ func (a *oidcLogin) discover() error {
 		a.provider = provider
 	}
 	a.verifier = provider.VerifierContext(ctx, &oidc.Config{ClientID: a.config.ClientID})
-	a.prefix = fmt.Sprintf("oidc-%x-", sha256.Sum256([]byte(a.issuer+"\x00"+a.config.ClientID+"\x00"+a.admin)))
+	// Keep older provider-bound sessions from becoming independent sessions.
+	a.prefix = fmt.Sprintf("oidc-local-%x-", sha256.Sum256([]byte(a.issuer+"\x00"+a.config.ClientID+"\x00"+a.admin)))
 	return nil
 }
 
@@ -134,9 +128,6 @@ func oidcStart(c *fiber.Ctx) error {
 	value := state + "." + nonce + "." + verifier
 	c.Cookie(&fiber.Cookie{Name: flowCookie, Value: value, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", MaxAge: 300})
 	options := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
-	if sso.refresh && os.Getenv("OIDC_PROMPT_CONSENT") != "false" {
-		options = append(options, oauth2.SetAuthURLParam("prompt", "consent"))
-	}
 	return c.Redirect(sso.config.AuthCodeURL(state, options...))
 }
 
@@ -202,9 +193,9 @@ func oidcCallback(c *fiber.Ctx) error {
 	if db.CreateUserSession(sid, expires.Unix(), user.ID, workspace) != nil {
 		return fail()
 	}
-	sso.remember(sid, id.Subject, token, expires.Unix())
 	if old != "" {
-		sso.forget(old)
+		db.DeleteSession(old)
+		closeWebSockets(func(client *webSocketClient) bool { return client.sessionID == old })
 	}
 	c.Cookie(&fiber.Cookie{Name: SessionCookieName, Value: sid, Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax", Expires: expires})
 	return switchingPage(c, "/", strconv.FormatInt(user.ID, 10)+":"+strconv.FormatInt(workspace, 10))
